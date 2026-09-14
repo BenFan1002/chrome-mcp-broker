@@ -13,7 +13,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "tsx --test --test-concurrency=1 \"src/**/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "smoke:two-clients": "node scripts/smoke-two-clients.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0"

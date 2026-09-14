@@ -5,8 +5,8 @@ import {
   resolveChromeConnectorConfig,
 } from "./chrome-connector.js";
 
-test("default connector pins chrome-devtools-mcp 1.9.0", () => {
-  assert.deepEqual(defaultChromeConnectorConfig(), {
+test("fallback connector pins chrome-devtools-mcp 1.9.0", () => {
+  assert.deepEqual(defaultChromeConnectorConfig({}, () => false, "node"), {
     command: "npx",
     args: [
       "-y",
@@ -16,6 +16,25 @@ test("default connector pins chrome-devtools-mcp 1.9.0", () => {
       "--no-usage-statistics",
     ],
   });
+});
+
+test("default connector prefers the installed local chrome MCP binary", () => {
+  assert.deepEqual(
+    defaultChromeConnectorConfig(
+      { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" },
+      () => true,
+      "C:\\node\\node.exe",
+    ),
+    {
+      command: "C:\\node\\node.exe",
+      args: [
+        "C:\\Users\\me\\AppData\\Local\\mcp-servers\\node_modules\\chrome-devtools-mcp\\build\\src\\bin\\chrome-devtools-mcp.js",
+        "--autoConnect",
+        "--channel=stable",
+        "--no-usage-statistics",
+      ],
+    },
+  );
 });
 
 test("environment can replace the fixed startup command without MCP input", () => {

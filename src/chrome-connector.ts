@@ -1,6 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type {
   McpPeer,
   McpToolCallResult,
@@ -13,7 +15,35 @@ export interface ChromeConnectorConfig {
   cwd?: string;
 }
 
-export function defaultChromeConnectorConfig(): ChromeConnectorConfig {
+export function defaultChromeConnectorConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  fileExists: (path: string) => boolean = existsSync,
+  nodeExecutable: string = process.execPath,
+): ChromeConnectorConfig {
+  const localAppData = env.LOCALAPPDATA?.trim();
+  if (localAppData) {
+    const localEntry = join(
+      localAppData,
+      "mcp-servers",
+      "node_modules",
+      "chrome-devtools-mcp",
+      "build",
+      "src",
+      "bin",
+      "chrome-devtools-mcp.js",
+    );
+    if (fileExists(localEntry)) {
+      return {
+        command: nodeExecutable,
+        args: [
+          localEntry,
+          "--autoConnect",
+          "--channel=stable",
+          "--no-usage-statistics",
+        ],
+      };
+    }
+  }
   return {
     command: "npx",
     args: [
@@ -29,7 +59,7 @@ export function defaultChromeConnectorConfig(): ChromeConnectorConfig {
 export function resolveChromeConnectorConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ChromeConnectorConfig {
-  const defaults = defaultChromeConnectorConfig();
+  const defaults = defaultChromeConnectorConfig(env);
   const command = env.CHROME_MCP_COMMAND?.trim() || defaults.command;
   const args = env.CHROME_MCP_ARGS_JSON === undefined
     ? defaults.args
