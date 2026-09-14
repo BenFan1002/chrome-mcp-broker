@@ -53,8 +53,8 @@ curl.exe http://127.0.0.1:8790/healthz
 
 The default upstream is pinned to `chrome-devtools-mcp@1.9.0` with
 `--autoConnect --channel=stable --no-usage-statistics`. On this machine the
-Windows runner automatically prefers the already-installed local 1.9.0 binary
-under `%LOCALAPPDATA%\mcp-servers`.
+broker connector automatically prefers the already-installed local 1.9.0
+binary under `%LOCALAPPDATA%\mcp-servers`.
 
 ## Environment
 
