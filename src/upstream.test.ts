@@ -65,6 +65,39 @@ test("transport failure evicts the cached peer before the next call", async () =
   assert.equal(tools[0]?.name, "list_pages");
 });
 
+test("tool request timeout does not evict the shared peer", async () => {
+  let connects = 0;
+  let closed = 0;
+  let calls = 0;
+  const peer: McpPeer = {
+    async listTools() {
+      return [];
+    },
+    async callTool() {
+      calls += 1;
+      if (calls === 1) throw new Error("MCP error -32001: Request timed out");
+      return { content: [{ type: "text", text: "ok" }], isError: false };
+    },
+    async close() {
+      closed += 1;
+    },
+  };
+  const upstream = new ChromeUpstream(async () => {
+    connects += 1;
+    return peer;
+  });
+
+  await assert.rejects(
+    () => upstream.callTool("list_pages", {}),
+    /Request timed out/,
+  );
+  const result = await upstream.callTool("list_pages", {});
+
+  assert.equal(connects, 1);
+  assert.equal(closed, 0);
+  assert.equal(result.isError, false);
+});
+
 test("concurrent first callers share the same pending connection", async () => {
   let connects = 0;
   let release!: (peer: McpPeer) => void;

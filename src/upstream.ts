@@ -70,9 +70,15 @@ export class ChromeUpstream {
     try {
       return await operation(peer);
     } catch (error) {
+      if (isRequestTimeout(error)) throw error;
       if (this.connection === pending) this.connection = undefined;
       await peer.close().catch(() => undefined);
       throw error;
     }
   }
+}
+
+function isRequestTimeout(error: unknown): boolean {
+  return error instanceof Error
+    && /MCP error\s+-32001:\s*Request timed out/i.test(error.message);
 }
