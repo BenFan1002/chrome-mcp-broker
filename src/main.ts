@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
+import { createBrokerServer } from "./server.js";
+import { ChromeUpstream } from "./upstream.js";
+
+const host = process.env.CHROME_MCP_BROKER_HOST?.trim() || "127.0.0.1";
+const port = parsePort(process.env.CHROME_MCP_BROKER_PORT);
+const connectorConfig = resolveChromeConnectorConfig();
+const upstream = new ChromeUpstream(() => connectChromeDevtoolsMcp(connectorConfig));
+const broker = await createBrokerServer({ host, port, upstream });
+
+console.log(`chrome-mcp-broker listening on ${broker.mcpUrl}`);
+
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`chrome-mcp-broker shutting down (${signal})`);
+  await broker.close().catch((error) => {
+    console.error(error instanceof Error ? error.stack ?? error.message : String(error));
+  });
+  process.exit(0);
+}
+
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+function parsePort(raw: string | undefined): number {
+  if (!raw) return 8790;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(`Invalid CHROME_MCP_BROKER_PORT '${raw}'.`);
+  }
+  return parsed;
+}

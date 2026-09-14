@@ -21,8 +21,13 @@ export type McpConnector = () => Promise<McpPeer>;
 
 export class ChromeUpstream {
   private connection: Promise<McpPeer> | undefined;
+  private connectionState: "idle" | "connecting" | "connected" = "idle";
 
   constructor(private readonly connectPeer: McpConnector) {}
+
+  get status(): "idle" | "connecting" | "connected" {
+    return this.connectionState;
+  }
 
   async listTools(): Promise<McpToolDefinition[]> {
     return await this.withPeer((peer) => peer.listTools());
@@ -38,6 +43,7 @@ export class ChromeUpstream {
   async close(): Promise<void> {
     const pending = this.connection;
     this.connection = undefined;
+    this.connectionState = "idle";
     if (!pending) return;
     try {
       const peer = await pending;
@@ -49,10 +55,19 @@ export class ChromeUpstream {
 
   private getPeer(): Promise<McpPeer> {
     if (this.connection) return this.connection;
-    const pending = this.connectPeer().catch((error) => {
-      if (this.connection === pending) this.connection = undefined;
-      throw error;
-    });
+    this.connectionState = "connecting";
+    const pending = this.connectPeer()
+      .then((peer) => {
+        if (this.connection === pending) this.connectionState = "connected";
+        return peer;
+      })
+      .catch((error) => {
+        if (this.connection === pending) {
+          this.connection = undefined;
+          this.connectionState = "idle";
+        }
+        throw error;
+      });
     this.connection = pending;
     return pending;
   }
@@ -63,7 +78,10 @@ export class ChromeUpstream {
     try {
       peer = await pending;
     } catch (error) {
-      if (this.connection === pending) this.connection = undefined;
+      if (this.connection === pending) {
+        this.connection = undefined;
+        this.connectionState = "idle";
+      }
       throw error;
     }
 
@@ -71,7 +89,10 @@ export class ChromeUpstream {
       return await operation(peer);
     } catch (error) {
       if (isRequestTimeout(error)) throw error;
-      if (this.connection === pending) this.connection = undefined;
+      if (this.connection === pending) {
+        this.connection = undefined;
+        this.connectionState = "idle";
+      }
       await peer.close().catch(() => undefined);
       throw error;
     }
