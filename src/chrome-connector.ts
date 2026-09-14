@@ -1,0 +1,104 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import type {
+  McpPeer,
+  McpToolCallResult,
+  McpToolDefinition,
+} from "./upstream.js";
+
+export interface ChromeConnectorConfig {
+  command: string;
+  args: string[];
+  cwd?: string;
+}
+
+export function defaultChromeConnectorConfig(): ChromeConnectorConfig {
+  return {
+    command: "npx",
+    args: [
+      "-y",
+      "chrome-devtools-mcp@1.9.0",
+      "--autoConnect",
+      "--channel=stable",
+      "--no-usage-statistics",
+    ],
+  };
+}
+
+export function resolveChromeConnectorConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): ChromeConnectorConfig {
+  const defaults = defaultChromeConnectorConfig();
+  const command = env.CHROME_MCP_COMMAND?.trim() || defaults.command;
+  const args = env.CHROME_MCP_ARGS_JSON === undefined
+    ? defaults.args
+    : parseArgs(env.CHROME_MCP_ARGS_JSON);
+  const cwd = env.CHROME_MCP_CWD?.trim();
+  return {
+    command,
+    args,
+    ...(cwd ? { cwd } : {}),
+  };
+}
+
+export async function connectChromeDevtoolsMcp(
+  config: ChromeConnectorConfig,
+): Promise<McpPeer> {
+  const client = new Client({ name: "chrome-mcp-broker", version: "0.1.0" });
+  const transport = new StdioClientTransport({
+    command: config.command,
+    args: config.args,
+    ...(config.cwd ? { cwd: config.cwd } : {}),
+  });
+
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    await client.close().catch(() => undefined);
+    throw error;
+  }
+
+  let closed = false;
+  return {
+    async listTools(): Promise<McpToolDefinition[]> {
+      const tools: McpToolDefinition[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await client.listTools(cursor ? { cursor } : undefined);
+        tools.push(...page.tools as McpToolDefinition[]);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return tools;
+    },
+    async callTool(
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<McpToolCallResult> {
+      return await client.callTool(
+        { name, arguments: args },
+        CallToolResultSchema,
+      ) as McpToolCallResult;
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      await client.close();
+    },
+  };
+}
+
+function parseArgs(raw: string): string[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      `CHROME_MCP_ARGS_JSON must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    throw new Error("CHROME_MCP_ARGS_JSON must be a JSON array of strings.");
+  }
+  return value;
+}
