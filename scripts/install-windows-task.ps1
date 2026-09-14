@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
 $Main = Join-Path $Repo 'dist\main.js'
+$Launcher = Join-Path $PSScriptRoot 'run-broker-hidden.vbs'
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 if (-not $node) { $node = 'C:\nvm4w\nodejs\node.exe' }
 if (-not (Test-Path -LiteralPath $node)) {
@@ -15,10 +16,16 @@ if (-not (Test-Path -LiteralPath $node)) {
 if (-not (Test-Path -LiteralPath $Main)) {
   throw "Build output not found: $Main. Run npm run build first."
 }
+if (-not (Test-Path -LiteralPath $Launcher)) {
+  throw "Hidden launcher not found: $Launcher"
+}
+
+$wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$launcherArgs = "//B //NoLogo `"$Launcher`" `"$node`" `"$Main`" `"$Repo`""
 
 $action = New-ScheduledTaskAction `
-  -Execute $node `
-  -Argument "`"$Main`"" `
+  -Execute $wscript `
+  -Argument $launcherArgs `
   -WorkingDirectory $Repo
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $principal = New-ScheduledTaskPrincipal `

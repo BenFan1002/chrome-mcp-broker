@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
+import { createParentMonitor } from "./parent-monitor.js";
 import { createBrokerServer } from "./server.js";
 import { ChromeUpstream } from "./upstream.js";
 
@@ -11,10 +12,18 @@ const broker = await createBrokerServer({ host, port, upstream });
 
 console.log(`chrome-mcp-broker listening on ${broker.mcpUrl}`);
 
+const parentMonitor = process.env.CHROME_MCP_EXIT_WITH_PARENT === "1"
+  ? createParentMonitor({
+      parentPid: process.ppid,
+      onParentGone: () => shutdown("launcher-exited"),
+    })
+  : undefined;
+
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  parentMonitor?.stop();
   console.log(`chrome-mcp-broker shutting down (${signal})`);
   await broker.close().catch((error) => {
     console.error(error instanceof Error ? error.stack ?? error.message : String(error));

@@ -120,3 +120,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-windows-task.ps1
 This creates an interactive-user, limited scheduled task named
 `Chrome MCP Broker`. The task starts the broker hidden at logon; the broker then
 owns the single Chrome debugging connection for DevSpace and the rotator.
+
+On Windows the scheduled task launches through `wscript.exe //B //NoLogo` so
+neither the broker nor `chrome-devtools-mcp` opens a console window. The broker
+also monitors the hidden launcher's PID and shuts itself down when the scheduled
+task is stopped, avoiding orphaned Node processes.
