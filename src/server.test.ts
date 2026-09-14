@@ -71,14 +71,27 @@ test("health endpoint reports broker and upstream state", async (t) => {
   t.after(async () => broker.close());
 
   const before = await fetch(broker.healthUrl).then((response) => response.json());
-  assert.deepEqual(before, { ok: true, upstream: "idle" });
+  assert.deepEqual(before, {
+    ok: true,
+    upstream: "idle",
+    transport: "idle",
+    chrome: "unknown",
+    consecutiveTimeouts: 0,
+    lastSuccessfulToolCallAt: null,
+  });
 
   const client = await connectClient("health-client", broker.mcpUrl);
   t.after(async () => client.close().catch(() => undefined));
   await client.listTools();
+  await client.callTool({ name: "list_pages", arguments: {} }, CallToolResultSchema);
 
   const after = await fetch(broker.healthUrl).then((response) => response.json());
-  assert.deepEqual(after, { ok: true, upstream: "connected" });
+  assert.equal(after.ok, true);
+  assert.equal(after.upstream, "connected");
+  assert.equal(after.transport, "connected");
+  assert.equal(after.chrome, "healthy");
+  assert.equal(after.consecutiveTimeouts, 0);
+  assert.equal(typeof after.lastSuccessfulToolCallAt, "string");
 });
 
 async function connectClient(name: string, url: string): Promise<Client> {

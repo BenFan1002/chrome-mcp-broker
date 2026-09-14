@@ -51,6 +51,26 @@ Health check:
 curl.exe http://127.0.0.1:8790/healthz
 ```
 
+The health payload distinguishes broker transport state from real Chrome
+health. A live stdio proxy is not enough to mark Chrome healthy: only a
+successful browser tool call does that. It also reports the current consecutive
+timeout streak and the timestamp of the last successful browser tool call.
+
+The broker self-recovers two common stale-upstream cases:
+
+- a transport death (`Connection closed`) evicts the dead upstream immediately;
+  safe read-only discovery (`listTools` / `list_pages`) retries once on a fresh
+  upstream, while potentially side-effecting tools are never replayed;
+- three consecutive tool request timeouts mark the upstream as a zombie and
+  recycle it. Timeout-driven recycles have a five-minute cooldown to avoid a
+  restart loop when Chrome itself is unhealthy.
+
+If the fresh upstream also times out immediately after a zombie recycle, the
+broker reports `chrome: "unreachable"`. That means the browser's own remote
+debugging endpoint is unresponsive; restarting more MCP children is intentionally
+suppressed because it cannot repair that Chrome-level failure and would only
+create a restart loop.
+
 The default upstream is pinned to `chrome-devtools-mcp@1.9.0` with
 `--autoConnect --channel=stable --no-usage-statistics`. On this machine the
 broker connector automatically prefers the already-installed local 1.9.0

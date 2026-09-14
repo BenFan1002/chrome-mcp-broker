@@ -32,7 +32,15 @@ export async function createBrokerServer(
   const app = createMcpExpressApp({ host });
 
   app.get("/healthz", (_req: Request, res: Response) => {
-    res.json({ ok: true, upstream: options.upstream.status });
+    const health = options.upstream.health;
+    res.json({
+      ok: true,
+      upstream: options.upstream.status,
+      transport: health.transport,
+      chrome: health.chrome,
+      consecutiveTimeouts: health.consecutiveTimeouts,
+      lastSuccessfulToolCallAt: health.lastSuccessfulToolCallAt,
+    });
   });
 
   app.post("/mcp", async (req: Request, res: Response) => {
