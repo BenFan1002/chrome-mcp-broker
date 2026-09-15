@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
 import { createParentMonitor } from "./parent-monitor.js";
 import { createBrokerServer } from "./server.js";
@@ -7,7 +9,24 @@ import { ChromeUpstream } from "./upstream.js";
 const host = process.env.CHROME_MCP_BROKER_HOST?.trim() || "127.0.0.1";
 const port = parsePort(process.env.CHROME_MCP_BROKER_PORT);
 const connectorConfig = resolveChromeConnectorConfig();
-const upstream = new ChromeUpstream(() => connectChromeDevtoolsMcp(connectorConfig));
+const diagnosticLogFile = process.env.CHROME_MCP_BROKER_LOG_FILE?.trim();
+if (diagnosticLogFile) mkdirSync(dirname(diagnosticLogFile), { recursive: true });
+const upstream = new ChromeUpstream(
+  () => connectChromeDevtoolsMcp(connectorConfig),
+  {
+    ...(diagnosticLogFile
+      ? {
+          diagnosticLog: (entry) => {
+            appendFileSync(
+              diagnosticLogFile,
+              `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`,
+              "utf8",
+            );
+          },
+        }
+      : {}),
+  },
+);
 const broker = await createBrokerServer({ host, port, upstream });
 
 console.log(`chrome-mcp-broker listening on ${broker.mcpUrl}`);

@@ -29,6 +29,8 @@ export interface ChromeUpstreamHealth {
 export interface ChromeUpstreamOptions {
   timeoutUnreachableThreshold?: number;
   now?: () => Date;
+  clockMs?: () => number;
+  diagnosticLog?: (entry: Record<string, unknown>) => void;
 }
 
 export class ChromeUpstream {
@@ -37,6 +39,7 @@ export class ChromeUpstream {
   private consecutiveTimeouts = 0;
   private chromeState: "unknown" | "healthy" | "degraded" | "unreachable" = "unknown";
   private lastSuccessfulToolCallAt: string | null = null;
+  private nextRequestId = 1;
 
   constructor(
     private readonly connectPeer: McpConnector,
@@ -67,14 +70,50 @@ export class ChromeUpstream {
     name: string,
     args: Record<string, unknown>,
   ): Promise<McpToolCallResult> {
+    const requestId = this.nextRequestId++;
+    const startedAt = this.options.clockMs?.() ?? Date.now();
+    this.options.diagnosticLog?.({
+      event: "tool-call-start",
+      tool: name,
+      requestId,
+    });
     const retrySafe = isSafeReadOnlyTool(name);
-    return await this.withPeer(
-      (peer) => peer.callTool(name, args),
-      {
-        retryTransportOnce: retrySafe,
-        trackChrome: true,
-      },
-    );
+    try {
+      const result = await this.withPeer(
+        (peer) => peer.callTool(name, args),
+        {
+          retryTransportOnce: retrySafe,
+          trackChrome: true,
+        },
+      );
+      this.options.diagnosticLog?.({
+        event: "tool-call-success",
+        tool: name,
+        requestId,
+        elapsedMs: (this.options.clockMs?.() ?? Date.now()) - startedAt,
+      });
+      return result;
+    } catch (error) {
+      const elapsedMs = (this.options.clockMs?.() ?? Date.now()) - startedAt;
+      if (isRequestTimeout(error)) {
+        this.options.diagnosticLog?.({
+          event: "tool-call-timeout",
+          tool: name,
+          requestId,
+          elapsedMs,
+          consecutiveTimeouts: this.consecutiveTimeouts,
+        });
+      } else {
+        this.options.diagnosticLog?.({
+          event: "tool-call-error",
+          tool: name,
+          requestId,
+          elapsedMs,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      throw error;
+    }
   }
 
   async close(): Promise<void> {

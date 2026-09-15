@@ -59,6 +59,18 @@ test("environment can replace the fixed startup command without MCP input", () =
   });
 });
 
+test("connector can enable chrome-devtools-mcp debug logging", () => {
+  const config = resolveChromeConnectorConfig({
+    LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local",
+    CHROME_MCP_LOG_FILE: "C:\\logs\\chrome-devtools-mcp.log",
+  });
+
+  assert.deepEqual(config.args.slice(-2), [
+    "--logFile",
+    "C:\\logs\\chrome-devtools-mcp.log",
+  ]);
+});
+
 test("invalid CHROME_MCP_ARGS_JSON fails fast", () => {
   assert.throws(
     () => resolveChromeConnectorConfig({ CHROME_MCP_ARGS_JSON: "not-json" }),

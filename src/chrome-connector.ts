@@ -61,9 +61,13 @@ export function resolveChromeConnectorConfig(
 ): ChromeConnectorConfig {
   const defaults = defaultChromeConnectorConfig(env);
   const command = env.CHROME_MCP_COMMAND?.trim() || defaults.command;
-  const args = env.CHROME_MCP_ARGS_JSON === undefined
+  const baseArgs = env.CHROME_MCP_ARGS_JSON === undefined
     ? defaults.args
     : parseArgs(env.CHROME_MCP_ARGS_JSON);
+  const logFile = env.CHROME_MCP_LOG_FILE?.trim();
+  const args = logFile
+    ? [...baseArgs, "--logFile", logFile]
+    : baseArgs;
   const cwd = env.CHROME_MCP_CWD?.trim();
   return {
     command,

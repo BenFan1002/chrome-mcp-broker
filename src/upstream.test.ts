@@ -212,6 +212,36 @@ test("successful tool call resets timeout streak and records Chrome health", asy
   assert.equal(typeof upstream.health.lastSuccessfulToolCallAt, "string");
 });
 
+test("diagnostic logger records tool call start and timeout with elapsed time", async () => {
+  const entries: Array<Record<string, unknown>> = [];
+  let nowMs = 1_000;
+  const peer: McpPeer = {
+    async listTools() { return []; },
+    async callTool() {
+      nowMs = 1_750;
+      throw new Error("MCP error -32001: Request timed out");
+    },
+    async close() {},
+  };
+  const upstream = new ChromeUpstream(async () => peer, {
+    clockMs: () => nowMs,
+    diagnosticLog: (entry) => entries.push(entry),
+  });
+
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+
+  assert.deepEqual(entries, [
+    { event: "tool-call-start", tool: "list_pages", requestId: 1 },
+    {
+      event: "tool-call-timeout",
+      tool: "list_pages",
+      requestId: 1,
+      elapsedMs: 750,
+      consecutiveTimeouts: 1,
+    },
+  ]);
+});
+
 test("concurrent first callers share the same pending connection", async () => {
   let connects = 0;
   let release!: (peer: McpPeer) => void;

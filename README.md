@@ -69,6 +69,14 @@ live MCP process merely because a tool request timed out:
   `Allow remote debugging` prompt. A later successful browser tool call clears
   the timeout streak and restores `healthy`.
 
+The hidden Windows launcher also enables persistent diagnostics under `.logs/`:
+
+- `.logs/broker.log` records each upstream browser tool call with a request id,
+  elapsed time, success/error/timeout outcome, and timeout streak;
+- `.logs/chrome-devtools-mcp.log` is the upstream server's own debug/Puppeteer
+  log, enabled with `--logFile`, so a stalled request can be correlated with the
+  last upstream stage it reached.
+
 The default upstream is pinned to `chrome-devtools-mcp@1.9.0` with
 `--autoConnect --channel=stable --no-usage-statistics`. On this machine the
 broker connector automatically prefers the already-installed local 1.9.0
