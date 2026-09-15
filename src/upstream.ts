@@ -27,9 +27,7 @@ export interface ChromeUpstreamHealth {
 }
 
 export interface ChromeUpstreamOptions {
-  timeoutRecycleThreshold?: number;
-  timeoutRecycleCooldownMs?: number;
-  cdpHealthProbe?: () => Promise<boolean>;
+  timeoutUnreachableThreshold?: number;
   now?: () => Date;
 }
 
@@ -39,7 +37,6 @@ export class ChromeUpstream {
   private consecutiveTimeouts = 0;
   private chromeState: "unknown" | "healthy" | "degraded" | "unreachable" = "unknown";
   private lastSuccessfulToolCallAt: string | null = null;
-  private lastTimeoutRecycleAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly connectPeer: McpConnector,
@@ -75,7 +72,6 @@ export class ChromeUpstream {
       (peer) => peer.callTool(name, args),
       {
         retryTransportOnce: retrySafe,
-        retryAfterTimeoutRecycleOnce: retrySafe,
         trackChrome: true,
       },
     );
@@ -117,11 +113,9 @@ export class ChromeUpstream {
     operation: (peer: McpPeer) => Promise<T>,
     behavior: {
       retryTransportOnce: boolean;
-      retryAfterTimeoutRecycleOnce?: boolean;
       trackChrome: boolean;
     },
     retriesRemaining = 1,
-    afterTimeoutRecycle = false,
   ): Promise<T> {
     const pending = this.getPeer();
     let peer: McpPeer;
@@ -143,28 +137,10 @@ export class ChromeUpstream {
       if (isRequestTimeout(error)) {
         if (behavior.trackChrome) {
           this.consecutiveTimeouts += 1;
-          this.chromeState = afterTimeoutRecycle ? "unreachable" : "degraded";
-        }
-        const threshold = this.options.timeoutRecycleThreshold ?? 3;
-        const now = this.options.now?.() ?? new Date();
-        const cooldownMs = this.options.timeoutRecycleCooldownMs ?? 300_000;
-        const cooldownElapsed = now.getTime() - this.lastTimeoutRecycleAt >= cooldownMs;
-        if (
-          behavior.trackChrome
-          && this.consecutiveTimeouts >= threshold
-          && cooldownElapsed
-        ) {
-          const cdpHealthy = await this.probeCdpHealth();
-          if (!cdpHealthy) {
-            this.chromeState = "unreachable";
-            throw error;
-          }
-          this.lastTimeoutRecycleAt = now.getTime();
-          await this.evictPeer(pending, peer);
-          this.consecutiveTimeouts = 0;
-          if (behavior.retryAfterTimeoutRecycleOnce && retriesRemaining > 0) {
-            return await this.withPeer(operation, behavior, retriesRemaining - 1, true);
-          }
+          const threshold = this.options.timeoutUnreachableThreshold ?? 3;
+          this.chromeState = this.consecutiveTimeouts >= threshold
+            ? "unreachable"
+            : "degraded";
         }
         throw error;
       }
@@ -192,14 +168,6 @@ export class ChromeUpstream {
     this.lastSuccessfulToolCallAt = (this.options.now?.() ?? new Date()).toISOString();
   }
 
-  private async probeCdpHealth(): Promise<boolean> {
-    if (!this.options.cdpHealthProbe) return true;
-    try {
-      return await this.options.cdpHealthProbe();
-    } catch {
-      return false;
-    }
-  }
 }
 
 function isRequestTimeout(error: unknown): boolean {

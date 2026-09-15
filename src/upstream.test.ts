@@ -160,150 +160,32 @@ test("tool request timeout does not evict the shared peer", async () => {
   assert.equal(result.isError, false);
 });
 
-test("third consecutive list_pages timeout recycles zombie peer and retries once", async () => {
-  let connects = 0;
-  let firstClosed = 0;
-  const first: McpPeer = {
-    async listTools() { return []; },
-    async callTool() {
-      throw new Error("MCP error -32001: Request timed out");
-    },
-    async close() {
-      firstClosed += 1;
-    },
-  };
-  const second: McpPeer = {
-    async listTools() { return []; },
-    async callTool() {
-      return { content: [{ type: "text", text: "fresh peer" }], isError: false };
-    },
-    async close() {},
-  };
-  const upstream = new ChromeUpstream(async () => {
-    connects += 1;
-    return connects === 1 ? first : second;
-  }, {
-    cdpHealthProbe: async () => true,
-  });
-
-  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
-  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
-  const result = await upstream.callTool("list_pages", {});
-
-  assert.equal(connects, 2);
-  assert.equal(firstClosed, 1);
-  assert.equal(result.isError, false);
-  assert.equal(upstream.health.consecutiveTimeouts, 0);
-  assert.equal(upstream.health.chrome, "healthy");
-});
-
-test("timeout threshold does not recycle MCP when raw CDP is unhealthy", async () => {
+test("repeated list_pages timeouts never create a second remote-debugging connection", async () => {
   let connects = 0;
   let closed = 0;
-  let probes = 0;
   const peer: McpPeer = {
     async listTools() { return []; },
     async callTool() {
       throw new Error("MCP error -32001: Request timed out");
     },
-    async close() { closed += 1; },
+    async close() {
+      closed += 1;
+    },
   };
-  const upstream = new ChromeUpstream(
-    async () => {
-      connects += 1;
-      return peer;
-    },
-    {
-      timeoutRecycleThreshold: 2,
-      cdpHealthProbe: async () => {
-        probes += 1;
-        return false;
-      },
-    },
-  );
+  const upstream = new ChromeUpstream(async () => {
+    connects += 1;
+    return peer;
+  }, {
+    timeoutUnreachableThreshold: 3,
+  });
 
   await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
   await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
 
-  assert.equal(probes, 1);
   assert.equal(connects, 1);
   assert.equal(closed, 0);
-  assert.equal(upstream.health.transport, "connected");
-  assert.equal(upstream.health.chrome, "unreachable");
-});
-
-test("timeout recycle cooldown prevents a restart loop", async () => {
-  let connects = 0;
-  let firstClosed = 0;
-  let secondClosed = 0;
-  let now = new Date("2026-09-14T18:00:00.000Z");
-  const makeTimeoutPeer = (onClose: () => void): McpPeer => ({
-    async listTools() { return []; },
-    async callTool() {
-      throw new Error("MCP error -32001: Request timed out");
-    },
-    async close() { onClose(); },
-  });
-  const first = makeTimeoutPeer(() => { firstClosed += 1; });
-  const second = makeTimeoutPeer(() => { secondClosed += 1; });
-  const third: McpPeer = {
-    async listTools() { return []; },
-    async callTool() { return { content: [], isError: false }; },
-    async close() {},
-  };
-  const upstream = new ChromeUpstream(
-    async () => {
-      connects += 1;
-      return connects === 1 ? first : connects === 2 ? second : third;
-    },
-    {
-      timeoutRecycleThreshold: 2,
-      timeoutRecycleCooldownMs: 300_000,
-      now: () => now,
-      cdpHealthProbe: async () => true,
-    },
-  );
-
-  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
-  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
-  assert.equal(connects, 2);
-  assert.equal(firstClosed, 1);
-
-  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
-  assert.equal(connects, 2);
-  assert.equal(secondClosed, 0);
-
-  now = new Date(now.getTime() + 300_001);
-  const result = await upstream.callTool("list_pages", {});
-  assert.equal(connects, 3);
-  assert.equal(secondClosed, 1);
-  assert.equal(result.isError, false);
-});
-
-test("timeout on the fresh peer after recycle marks Chrome unreachable", async () => {
-  let connects = 0;
-  const timeoutPeer = (): McpPeer => ({
-    async listTools() { return []; },
-    async callTool() {
-      throw new Error("MCP error -32001: Request timed out");
-    },
-    async close() {},
-  });
-  const upstream = new ChromeUpstream(
-    async () => {
-      connects += 1;
-      return timeoutPeer();
-    },
-    {
-      timeoutRecycleThreshold: 1,
-      cdpHealthProbe: async () => true,
-    },
-  );
-
-  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
-
-  assert.equal(connects, 2);
-  assert.equal(upstream.health.transport, "connected");
+  assert.equal(upstream.health.consecutiveTimeouts, 3);
   assert.equal(upstream.health.chrome, "unreachable");
 });
 

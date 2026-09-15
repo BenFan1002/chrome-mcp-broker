@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
-import { probeChromeCdpHealth } from "./cdp-health.js";
 import { createParentMonitor } from "./parent-monitor.js";
 import { createBrokerServer } from "./server.js";
 import { ChromeUpstream } from "./upstream.js";
@@ -8,10 +7,7 @@ import { ChromeUpstream } from "./upstream.js";
 const host = process.env.CHROME_MCP_BROKER_HOST?.trim() || "127.0.0.1";
 const port = parsePort(process.env.CHROME_MCP_BROKER_PORT);
 const connectorConfig = resolveChromeConnectorConfig();
-const upstream = new ChromeUpstream(
-  () => connectChromeDevtoolsMcp(connectorConfig),
-  { cdpHealthProbe: probeChromeCdpHealth() },
-);
+const upstream = new ChromeUpstream(() => connectChromeDevtoolsMcp(connectorConfig));
 const broker = await createBrokerServer({ host, port, upstream });
 
 console.log(`chrome-mcp-broker listening on ${broker.mcpUrl}`);

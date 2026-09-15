@@ -56,24 +56,18 @@ health. A live stdio proxy is not enough to mark Chrome healthy: only a
 successful browser tool call does that. It also reports the current consecutive
 timeout streak and the timestamp of the last successful browser tool call.
 
-The broker self-recovers two common stale-upstream cases:
+The broker self-recovers transport death, but deliberately does not recycle a
+live MCP process merely because a tool request timed out:
 
 - a transport death (`Connection closed`) evicts the dead upstream immediately;
   safe read-only discovery (`listTools` / `list_pages`) retries once on a fresh
   upstream, while potentially side-effecting tools are never replayed;
-- three consecutive tool request timeouts trigger a raw browser-level CDP
-  health probe (`DevToolsActivePort` + `Target.getTargets`) before any recycle.
-  If CDP is healthy, the MCP child is the likely zombie and is recycled. If CDP
-  is unhealthy, the broker leaves the MCP child in place and reports Chrome as
-  unreachable instead of repeatedly re-attaching and re-triggering Chrome
-  debugging authorization. Timeout-driven recycles still have a five-minute
-  cooldown.
-
-If the fresh upstream also times out immediately after a zombie recycle, the
-broker reports `chrome: "unreachable"`. That means the browser's own remote
-debugging endpoint is unresponsive; restarting more MCP children is intentionally
-suppressed because it cannot repair that Chrome-level failure and would only
-create a restart loop.
+- one or two consecutive tool request timeouts mark Chrome `degraded`; three
+  consecutive timeouts mark it `unreachable`, but the existing MCP child stays
+  attached. The broker does not open a second CDP WebSocket and does not restart
+  the child on timeout, because either action can trigger another Chrome
+  `Allow remote debugging` prompt. A later successful browser tool call clears
+  the timeout streak and restores `healthy`.
 
 The default upstream is pinned to `chrome-devtools-mcp@1.9.0` with
 `--autoConnect --channel=stable --no-usage-statistics`. On this machine the
@@ -87,8 +81,6 @@ binary under `%LOCALAPPDATA%\mcp-servers`.
 - `CHROME_MCP_COMMAND` — fixed upstream executable selected at broker startup.
 - `CHROME_MCP_ARGS_JSON` — JSON array of fixed upstream arguments.
 - `CHROME_MCP_CWD` — optional upstream working directory.
-- `CHROME_USER_DATA_DIR` — optional Chrome user-data directory used by the raw
-  CDP health probe; defaults to `%LOCALAPPDATA%\Google\Chrome\User Data`.
 - `CHROME_MCP_BROKER_URL` — URL used by the stdio shim; default
   `http://127.0.0.1:8790/mcp`.
 
