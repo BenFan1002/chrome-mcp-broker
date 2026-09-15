@@ -41,6 +41,24 @@ test("raw CDP health probe returns false when the websocket cannot open", async 
   assert.equal(await probe(), false);
 });
 
+test("raw CDP health probe closes a timed-out socket while its error handler is still attached", async () => {
+  let closedWithoutErrorHandler = false;
+  const probe = probeChromeCdpHealth({
+    readActivePort: async () => "63020\n/devtools/browser/abc123\n",
+    openSocket: () => {
+      const socket = new FakeSocket();
+      socket.close = () => {
+        closedWithoutErrorHandler = (socket.listeners.get("error")?.size ?? 0) === 0;
+      };
+      return socket;
+    },
+    timeoutMs: 1,
+  });
+
+  assert.equal(await probe(), false);
+  assert.equal(closedWithoutErrorHandler, false);
+});
+
 test("raw CDP health probe returns false for an invalid DevToolsActivePort", async () => {
   const probe = probeChromeCdpHealth({
     readActivePort: async () => "not-a-port\n/devtools/browser/abc123\n",

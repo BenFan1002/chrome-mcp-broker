@@ -35,9 +35,7 @@ $principal = New-ScheduledTaskPrincipal `
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
   -DontStopIfGoingOnBatteries `
-  -MultipleInstances IgnoreNew `
-  -RestartCount 3 `
-  -RestartInterval (New-TimeSpan -Minutes 1)
+  -MultipleInstances IgnoreNew
 
 Register-ScheduledTask `
   -TaskName $TaskName `

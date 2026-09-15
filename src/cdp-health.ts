@@ -45,8 +45,12 @@ export function probeChromeCdpHealth(
           if (settled) return;
           settled = true;
           if (timer) clearTimeout(timer);
-          cleanup();
-          try { socket?.close(); } catch {}
+          cleanupDataListeners();
+          try {
+            socket?.close();
+          } catch {
+            cleanupFailureListeners();
+          }
           resolve(healthy);
         };
         const onOpen = () => {
@@ -67,10 +71,18 @@ export function probeChromeCdpHealth(
             // Ignore unrelated or malformed browser events until timeout.
           }
         };
-        const onFailure = () => finish(false);
-        const cleanup = () => {
+        const onFailure = () => {
+          if (settled) {
+            cleanupFailureListeners();
+            return;
+          }
+          finish(false);
+        };
+        const cleanupDataListeners = () => {
           socket?.removeEventListener("open", onOpen);
           socket?.removeEventListener("message", onMessage);
+        };
+        const cleanupFailureListeners = () => {
           socket?.removeEventListener("error", onFailure);
           socket?.removeEventListener("close", onFailure);
         };
