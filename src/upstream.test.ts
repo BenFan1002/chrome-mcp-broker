@@ -182,6 +182,8 @@ test("third consecutive list_pages timeout recycles zombie peer and retries once
   const upstream = new ChromeUpstream(async () => {
     connects += 1;
     return connects === 1 ? first : second;
+  }, {
+    cdpHealthProbe: async () => true,
   });
 
   await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
@@ -193,6 +195,41 @@ test("third consecutive list_pages timeout recycles zombie peer and retries once
   assert.equal(result.isError, false);
   assert.equal(upstream.health.consecutiveTimeouts, 0);
   assert.equal(upstream.health.chrome, "healthy");
+});
+
+test("timeout threshold does not recycle MCP when raw CDP is unhealthy", async () => {
+  let connects = 0;
+  let closed = 0;
+  let probes = 0;
+  const peer: McpPeer = {
+    async listTools() { return []; },
+    async callTool() {
+      throw new Error("MCP error -32001: Request timed out");
+    },
+    async close() { closed += 1; },
+  };
+  const upstream = new ChromeUpstream(
+    async () => {
+      connects += 1;
+      return peer;
+    },
+    {
+      timeoutRecycleThreshold: 2,
+      cdpHealthProbe: async () => {
+        probes += 1;
+        return false;
+      },
+    },
+  );
+
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+
+  assert.equal(probes, 1);
+  assert.equal(connects, 1);
+  assert.equal(closed, 0);
+  assert.equal(upstream.health.transport, "connected");
+  assert.equal(upstream.health.chrome, "unreachable");
 });
 
 test("timeout recycle cooldown prevents a restart loop", async () => {
@@ -223,6 +260,7 @@ test("timeout recycle cooldown prevents a restart loop", async () => {
       timeoutRecycleThreshold: 2,
       timeoutRecycleCooldownMs: 300_000,
       now: () => now,
+      cdpHealthProbe: async () => true,
     },
   );
 
@@ -256,7 +294,10 @@ test("timeout on the fresh peer after recycle marks Chrome unreachable", async (
       connects += 1;
       return timeoutPeer();
     },
-    { timeoutRecycleThreshold: 1 },
+    {
+      timeoutRecycleThreshold: 1,
+      cdpHealthProbe: async () => true,
+    },
   );
 
   await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);

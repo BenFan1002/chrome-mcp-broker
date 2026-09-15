@@ -61,9 +61,13 @@ The broker self-recovers two common stale-upstream cases:
 - a transport death (`Connection closed`) evicts the dead upstream immediately;
   safe read-only discovery (`listTools` / `list_pages`) retries once on a fresh
   upstream, while potentially side-effecting tools are never replayed;
-- three consecutive tool request timeouts mark the upstream as a zombie and
-  recycle it. Timeout-driven recycles have a five-minute cooldown to avoid a
-  restart loop when Chrome itself is unhealthy.
+- three consecutive tool request timeouts trigger a raw browser-level CDP
+  health probe (`DevToolsActivePort` + `Target.getTargets`) before any recycle.
+  If CDP is healthy, the MCP child is the likely zombie and is recycled. If CDP
+  is unhealthy, the broker leaves the MCP child in place and reports Chrome as
+  unreachable instead of repeatedly re-attaching and re-triggering Chrome
+  debugging authorization. Timeout-driven recycles still have a five-minute
+  cooldown.
 
 If the fresh upstream also times out immediately after a zombie recycle, the
 broker reports `chrome: "unreachable"`. That means the browser's own remote
@@ -83,6 +87,8 @@ binary under `%LOCALAPPDATA%\mcp-servers`.
 - `CHROME_MCP_COMMAND` — fixed upstream executable selected at broker startup.
 - `CHROME_MCP_ARGS_JSON` — JSON array of fixed upstream arguments.
 - `CHROME_MCP_CWD` — optional upstream working directory.
+- `CHROME_USER_DATA_DIR` — optional Chrome user-data directory used by the raw
+  CDP health probe; defaults to `%LOCALAPPDATA%\Google\Chrome\User Data`.
 - `CHROME_MCP_BROKER_URL` — URL used by the stdio shim; default
   `http://127.0.0.1:8790/mcp`.
 

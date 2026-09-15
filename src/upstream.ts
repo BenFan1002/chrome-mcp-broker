@@ -29,6 +29,7 @@ export interface ChromeUpstreamHealth {
 export interface ChromeUpstreamOptions {
   timeoutRecycleThreshold?: number;
   timeoutRecycleCooldownMs?: number;
+  cdpHealthProbe?: () => Promise<boolean>;
   now?: () => Date;
 }
 
@@ -153,6 +154,11 @@ export class ChromeUpstream {
           && this.consecutiveTimeouts >= threshold
           && cooldownElapsed
         ) {
+          const cdpHealthy = await this.probeCdpHealth();
+          if (!cdpHealthy) {
+            this.chromeState = "unreachable";
+            throw error;
+          }
           this.lastTimeoutRecycleAt = now.getTime();
           await this.evictPeer(pending, peer);
           this.consecutiveTimeouts = 0;
@@ -184,6 +190,15 @@ export class ChromeUpstream {
     this.consecutiveTimeouts = 0;
     this.chromeState = "healthy";
     this.lastSuccessfulToolCallAt = (this.options.now?.() ?? new Date()).toISOString();
+  }
+
+  private async probeCdpHealth(): Promise<boolean> {
+    if (!this.options.cdpHealthProbe) return true;
+    try {
+      return await this.options.cdpHealthProbe();
+    } catch {
+      return false;
+    }
   }
 }
 
