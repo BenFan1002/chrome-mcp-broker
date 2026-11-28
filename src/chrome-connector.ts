@@ -39,6 +39,7 @@ export function defaultChromeConnectorConfig(
           localEntry,
           "--autoConnect",
           "--channel=stable",
+          "--categoryExtensions",
           "--no-usage-statistics",
         ],
       };
@@ -48,9 +49,10 @@ export function defaultChromeConnectorConfig(
     command: "npx",
     args: [
       "-y",
-      "chrome-devtools-mcp@1.9.0",
+      "chrome-devtools-mcp@1.12.0",
       "--autoConnect",
       "--channel=stable",
+      "--categoryExtensions",
       "--no-usage-statistics",
     ],
   };
@@ -112,6 +114,7 @@ export async function connectChromeDevtoolsMcp(
       return await client.callTool(
         { name, arguments: args },
         CallToolResultSchema,
+        name === "list_pages" ? { timeout: 15_000 } : undefined,
       ) as McpToolCallResult;
     },
     async close(): Promise<void> {

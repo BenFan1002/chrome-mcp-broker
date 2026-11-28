@@ -5,14 +5,15 @@ import {
   resolveChromeConnectorConfig,
 } from "./chrome-connector.js";
 
-test("fallback connector pins chrome-devtools-mcp 1.9.0", () => {
+test("fallback connector pins chrome-devtools-mcp 1.12.0", () => {
   assert.deepEqual(defaultChromeConnectorConfig({}, () => false, "node"), {
     command: "npx",
     args: [
       "-y",
-      "chrome-devtools-mcp@1.9.0",
+      "chrome-devtools-mcp@1.12.0",
       "--autoConnect",
       "--channel=stable",
+      "--categoryExtensions",
       "--no-usage-statistics",
     ],
   });
@@ -31,6 +32,7 @@ test("default connector prefers the installed local chrome MCP binary", () => {
         "C:\\Users\\me\\AppData\\Local\\mcp-servers\\node_modules\\chrome-devtools-mcp\\build\\src\\bin\\chrome-devtools-mcp.js",
         "--autoConnect",
         "--channel=stable",
+        "--categoryExtensions",
         "--no-usage-statistics",
       ],
     },

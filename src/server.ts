@@ -40,6 +40,7 @@ export async function createBrokerServer(
       chrome: health.chrome,
       consecutiveTimeouts: health.consecutiveTimeouts,
       lastSuccessfulToolCallAt: health.lastSuccessfulToolCallAt,
+      backends: health.backends,
     });
   });
 

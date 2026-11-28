@@ -17,7 +17,6 @@ logDir = workDir & "\.logs"
 If Not fso.FolderExists(logDir) Then
   fso.CreateFolder(logDir)
 End If
-shell.Environment("PROCESS")("CHROME_MCP_LOG_FILE") = logDir & "\chrome-devtools-mcp.log"
 shell.Environment("PROCESS")("CHROME_MCP_BROKER_LOG_FILE") = logDir & "\broker.log"
 
 command = Quote(nodePath) & " " & Quote(mainPath)

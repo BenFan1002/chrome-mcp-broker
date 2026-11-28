@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
 import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
+import { BrowserBackendRouter } from "./browser-backend-router.js";
+import { createBoundedDiagnosticLogger } from "./diagnostic-log.js";
 import { createParentMonitor } from "./parent-monitor.js";
 import { createBrokerServer } from "./server.js";
 import { ChromeUpstream } from "./upstream.js";
@@ -10,18 +10,23 @@ const host = process.env.CHROME_MCP_BROKER_HOST?.trim() || "127.0.0.1";
 const port = parsePort(process.env.CHROME_MCP_BROKER_PORT);
 const connectorConfig = resolveChromeConnectorConfig();
 const diagnosticLogFile = process.env.CHROME_MCP_BROKER_LOG_FILE?.trim();
-if (diagnosticLogFile) mkdirSync(dirname(diagnosticLogFile), { recursive: true });
+const diagnosticLog = diagnosticLogFile
+  ? createBoundedDiagnosticLogger(diagnosticLogFile, {
+      maxBytes: 16 * 1024 * 1024,
+      backups: 2,
+    })
+  : undefined;
 const upstream = new ChromeUpstream(
-  () => connectChromeDevtoolsMcp(connectorConfig),
+  async () => new BrowserBackendRouter({
+    legacy: () => connectChromeDevtoolsMcp(connectorConfig),
+    controllerExtensionName: process.env.CHROME_MCP_GROUP_EXTENSION_NAME?.trim() || "ChatGPT Controller",
+    agentTabIdleMinutes: parseIdleMinutes(process.env.CHROME_MCP_AGENT_TAB_IDLE_MINUTES),
+  }),
   {
-    ...(diagnosticLogFile
+    ...(diagnosticLog
       ? {
           diagnosticLog: (entry) => {
-            appendFileSync(
-              diagnosticLogFile,
-              `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`,
-              "utf8",
-            );
+            diagnosticLog(JSON.stringify({ at: new Date().toISOString(), ...entry }));
           },
         }
       : {}),
@@ -47,6 +52,7 @@ async function shutdown(signal: string): Promise<void> {
   await broker.close().catch((error) => {
     console.error(error instanceof Error ? error.stack ?? error.message : String(error));
   });
+  diagnosticLog?.close();
   process.exit(0);
 }
 
@@ -60,4 +66,13 @@ function parsePort(raw: string | undefined): number {
     throw new Error(`Invalid CHROME_MCP_BROKER_PORT '${raw}'.`);
   }
   return parsed;
+}
+
+function parseIdleMinutes(raw: string | undefined): number {
+  if (!raw) return 10;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 120) {
+    throw new Error("CHROME_MCP_AGENT_TAB_IDLE_MINUTES must be an integer from 1 to 120.");
+  }
+  return value;
 }

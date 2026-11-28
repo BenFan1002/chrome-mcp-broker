@@ -94,6 +94,33 @@ test("read-only list_pages retries once after a transport death", async () => {
   assert.equal(result.isError, false);
 });
 
+test("concurrent identical list_pages calls share one upstream request", async () => {
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const peer: McpPeer = {
+    async listTools() { return []; },
+    async callTool() {
+      calls += 1;
+      await gate;
+      return { content: [{ type: "text", text: "ok" }], isError: false };
+    },
+    async close() {},
+  };
+  const upstream = new ChromeUpstream(async () => peer);
+
+  const first = upstream.callTool("list_pages", {});
+  const second = upstream.callTool("list_pages", {});
+  const third = upstream.callTool("list_pages", {});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls, 1);
+
+  release();
+  const results = await Promise.all([first, second, third]);
+  assert.equal(calls, 1);
+  assert.equal(results.every((result) => result.isError === false), true);
+});
+
 test("unsafe tool is not replayed after a transport death", async () => {
   let connects = 0;
   let calls = 0;
@@ -231,15 +258,47 @@ test("diagnostic logger records tool call start and timeout with elapsed time", 
   await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
 
   assert.deepEqual(entries, [
-    { event: "tool-call-start", tool: "list_pages", requestId: 1 },
+    { event: "tool-call-start", tool: "list_pages", requestId: 1, backend: "legacy-cdp" },
     {
       event: "tool-call-timeout",
       tool: "list_pages",
       requestId: 1,
       elapsedMs: 750,
+      backend: "legacy-cdp",
       consecutiveTimeouts: 1,
     },
   ]);
+});
+
+test("fast backend success does not clear a legacy timeout streak", async () => {
+  let legacyCalls = 0;
+  const peer: McpPeer = {
+    async listTools() { return []; },
+    backendForTool(name) {
+      return name === "browser_batch" ? "fast-extension" : "legacy-cdp";
+    },
+    async callTool(name) {
+      if (name === "list_pages") {
+        legacyCalls += 1;
+        throw new Error("MCP error -32001: Request timed out");
+      }
+      return { content: [{ type: "text", text: "ok" }], isError: false };
+    },
+    async close() {},
+  };
+  const upstream = new ChromeUpstream(async () => peer, { timeoutUnreachableThreshold: 3 });
+
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
+  assert.equal(upstream.health.backends.legacyCdp.chrome, "unreachable");
+
+  await upstream.callTool("browser_batch", {});
+  assert.equal(upstream.health.backends.fastExtension.chrome, "healthy");
+  assert.equal(upstream.health.backends.legacyCdp.chrome, "unreachable");
+  assert.equal(upstream.health.chrome, "unreachable");
+  assert.equal(upstream.health.consecutiveTimeouts, 3);
+  assert.equal(legacyCalls, 3);
 });
 
 test("concurrent first callers share the same pending connection", async () => {

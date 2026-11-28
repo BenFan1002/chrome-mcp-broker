@@ -14,6 +14,7 @@ export interface McpToolCallResult {
 export interface McpPeer {
   listTools(): Promise<McpToolDefinition[]>;
   callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult>;
+  backendForTool?(name: string): "fast-extension" | "legacy-cdp" | undefined;
   close(): Promise<void>;
 }
 
@@ -21,6 +22,16 @@ export type McpConnector = () => Promise<McpPeer>;
 
 export interface ChromeUpstreamHealth {
   transport: "idle" | "connecting" | "connected";
+  chrome: "unknown" | "healthy" | "degraded" | "unreachable";
+  consecutiveTimeouts: number;
+  lastSuccessfulToolCallAt: string | null;
+  backends: {
+    fastExtension: BackendHealthSnapshot;
+    legacyCdp: BackendHealthSnapshot;
+  };
+}
+
+export interface BackendHealthSnapshot {
   chrome: "unknown" | "healthy" | "degraded" | "unreachable";
   consecutiveTimeouts: number;
   lastSuccessfulToolCallAt: string | null;
@@ -36,10 +47,12 @@ export interface ChromeUpstreamOptions {
 export class ChromeUpstream {
   private connection: Promise<McpPeer> | undefined;
   private connectionState: "idle" | "connecting" | "connected" = "idle";
-  private consecutiveTimeouts = 0;
-  private chromeState: "unknown" | "healthy" | "degraded" | "unreachable" = "unknown";
-  private lastSuccessfulToolCallAt: string | null = null;
+  private readonly backendHealth = {
+    "fast-extension": freshBackendHealth(),
+    "legacy-cdp": freshBackendHealth(),
+  };
   private nextRequestId = 1;
+  private readonly inFlightReadTools = new Map<string, Promise<McpToolCallResult>>();
 
   constructor(
     private readonly connectPeer: McpConnector,
@@ -51,11 +64,17 @@ export class ChromeUpstream {
   }
 
   get health(): ChromeUpstreamHealth {
+    const fast = this.backendHealth["fast-extension"];
+    const legacy = this.backendHealth["legacy-cdp"];
     return {
       transport: this.connectionState,
-      chrome: this.chromeState,
-      consecutiveTimeouts: this.consecutiveTimeouts,
-      lastSuccessfulToolCallAt: this.lastSuccessfulToolCallAt,
+      chrome: worstChromeState(fast.chrome, legacy.chrome),
+      consecutiveTimeouts: Math.max(fast.consecutiveTimeouts, legacy.consecutiveTimeouts),
+      lastSuccessfulToolCallAt: latestIso(fast.lastSuccessfulToolCallAt, legacy.lastSuccessfulToolCallAt),
+      backends: {
+        fastExtension: { ...fast },
+        legacyCdp: { ...legacy },
+      },
     };
   }
 
@@ -70,12 +89,31 @@ export class ChromeUpstream {
     name: string,
     args: Record<string, unknown>,
   ): Promise<McpToolCallResult> {
+    if (isSafeReadOnlyTool(name)) {
+      const key = `${name}:${stableJson(args)}`;
+      const existing = this.inFlightReadTools.get(key);
+      if (existing) return await existing;
+      const pending = this.callToolUncoalesced(name, args).finally(() => {
+        if (this.inFlightReadTools.get(key) === pending) this.inFlightReadTools.delete(key);
+      });
+      this.inFlightReadTools.set(key, pending);
+      return await pending;
+    }
+    return await this.callToolUncoalesced(name, args);
+  }
+
+  private async callToolUncoalesced(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolCallResult> {
+    const backend = await this.resolveBackend(name);
     const requestId = this.nextRequestId++;
     const startedAt = this.options.clockMs?.() ?? Date.now();
     this.options.diagnosticLog?.({
       event: "tool-call-start",
       tool: name,
       requestId,
+      backend,
     });
     const retrySafe = isSafeReadOnlyTool(name);
     try {
@@ -84,12 +122,14 @@ export class ChromeUpstream {
         {
           retryTransportOnce: retrySafe,
           trackChrome: true,
+          backend,
         },
       );
       this.options.diagnosticLog?.({
         event: "tool-call-success",
         tool: name,
         requestId,
+        backend,
         elapsedMs: (this.options.clockMs?.() ?? Date.now()) - startedAt,
       });
       return result;
@@ -101,13 +141,15 @@ export class ChromeUpstream {
           tool: name,
           requestId,
           elapsedMs,
-          consecutiveTimeouts: this.consecutiveTimeouts,
+          backend,
+          consecutiveTimeouts: backend ? this.backendHealth[backend].consecutiveTimeouts : this.health.consecutiveTimeouts,
         });
       } else {
         this.options.diagnosticLog?.({
           event: "tool-call-error",
           tool: name,
           requestId,
+          backend,
           elapsedMs,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -153,6 +195,7 @@ export class ChromeUpstream {
     behavior: {
       retryTransportOnce: boolean;
       trackChrome: boolean;
+      backend?: "fast-extension" | "legacy-cdp";
     },
     retriesRemaining = 1,
   ): Promise<T> {
@@ -170,21 +213,15 @@ export class ChromeUpstream {
 
     try {
       const result = await operation(peer);
-      if (behavior.trackChrome) this.markChromeSuccess();
+      if (behavior.trackChrome) this.markChromeSuccess(behavior.backend);
       return result;
     } catch (error) {
       if (isRequestTimeout(error)) {
-        if (behavior.trackChrome) {
-          this.consecutiveTimeouts += 1;
-          const threshold = this.options.timeoutUnreachableThreshold ?? 3;
-          this.chromeState = this.consecutiveTimeouts >= threshold
-            ? "unreachable"
-            : "degraded";
-        }
+        if (behavior.trackChrome) this.markChromeTimeout(behavior.backend);
         throw error;
       }
 
-      if (behavior.trackChrome) this.chromeState = "degraded";
+      if (behavior.trackChrome) this.markChromeError(behavior.backend);
       await this.evictPeer(pending, peer);
       if (behavior.retryTransportOnce && retriesRemaining > 0) {
         return await this.withPeer(operation, behavior, retriesRemaining - 1);
@@ -201,12 +238,68 @@ export class ChromeUpstream {
     await peer.close().catch(() => undefined);
   }
 
-  private markChromeSuccess(): void {
-    this.consecutiveTimeouts = 0;
-    this.chromeState = "healthy";
-    this.lastSuccessfulToolCallAt = (this.options.now?.() ?? new Date()).toISOString();
+  private async resolveBackend(name: string): Promise<"fast-extension" | "legacy-cdp" | undefined> {
+    try {
+      const peer = await this.getPeer();
+      let backend = peer.backendForTool?.(name);
+      if (!backend && peer.backendForTool) {
+        await peer.listTools();
+        backend = peer.backendForTool(name);
+      }
+      return backend ?? "legacy-cdp";
+    } catch {
+      return undefined;
+    }
   }
 
+  private markChromeSuccess(backend: "fast-extension" | "legacy-cdp" | undefined): void {
+    if (!backend) return;
+    const health = this.backendHealth[backend];
+    health.consecutiveTimeouts = 0;
+    health.chrome = "healthy";
+    health.lastSuccessfulToolCallAt = (this.options.now?.() ?? new Date()).toISOString();
+  }
+
+  private markChromeTimeout(backend: "fast-extension" | "legacy-cdp" | undefined): void {
+    if (!backend) return;
+    const health = this.backendHealth[backend];
+    health.consecutiveTimeouts += 1;
+    const threshold = this.options.timeoutUnreachableThreshold ?? 3;
+    health.chrome = health.consecutiveTimeouts >= threshold ? "unreachable" : "degraded";
+  }
+
+  private markChromeError(backend: "fast-extension" | "legacy-cdp" | undefined): void {
+    if (!backend) return;
+    this.backendHealth[backend].chrome = "degraded";
+  }
+
+}
+
+function freshBackendHealth(): BackendHealthSnapshot {
+  return { chrome: "unknown", consecutiveTimeouts: 0, lastSuccessfulToolCallAt: null };
+}
+
+function worstChromeState(
+  left: BackendHealthSnapshot["chrome"],
+  right: BackendHealthSnapshot["chrome"],
+): BackendHealthSnapshot["chrome"] {
+  const rank = { unknown: 0, healthy: 1, degraded: 2, unreachable: 3 } as const;
+  return rank[left] >= rank[right] ? left : right;
+}
+
+function latestIso(left: string | null, right: string | null): string | null {
+  if (!left) return right;
+  if (!right) return left;
+  return Date.parse(left) >= Date.parse(right) ? left : right;
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(",")}]`;
+  return `{${Object.entries(value as Record<string, unknown>)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`)
+    .join(",")}}`;
 }
 
 function isRequestTimeout(error: unknown): boolean {
