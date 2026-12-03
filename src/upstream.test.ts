@@ -187,6 +187,34 @@ test("tool request timeout does not evict the shared peer", async () => {
   assert.equal(result.isError, false);
 });
 
+test("an error reply for an unknown tool keeps the shared peer", async () => {
+  let connects = 0;
+  let closed = 0;
+  const peer: McpPeer = {
+    async listTools() { return []; },
+    async callTool(name) {
+      if (name === "--help") throw new Error("MCP error -32602: Tool --help not found");
+      return { content: [{ type: "text", text: "ok" }], isError: false };
+    },
+    async close() {
+      closed += 1;
+    },
+  };
+  const upstream = new ChromeUpstream(async () => {
+    connects += 1;
+    return peer;
+  });
+
+  await upstream.callTool("list_pages", {});
+  await assert.rejects(() => upstream.callTool("--help", {}), /Tool --help not found/);
+  const result = await upstream.callTool("list_pages", {});
+
+  assert.equal(connects, 1);
+  assert.equal(closed, 0);
+  assert.equal(result.isError, false);
+  assert.equal(upstream.health.chrome, "healthy");
+});
+
 test("repeated list_pages timeouts never create a second remote-debugging connection", async () => {
   let connects = 0;
   let closed = 0;

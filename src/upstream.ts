@@ -220,6 +220,9 @@ export class ChromeUpstream {
         if (behavior.trackChrome) this.markChromeTimeout(behavior.backend);
         throw error;
       }
+      // The peer answered (unknown tool, invalid arguments, ...), so it is alive. Replacing it would
+      // open a new remote-debugging connection that Chrome must authorize again.
+      if (isPeerErrorReply(error)) throw error;
 
       if (behavior.trackChrome) this.markChromeError(behavior.backend);
       await this.evictPeer(pending, peer);
@@ -305,6 +308,14 @@ function stableJson(value: unknown): string {
 function isRequestTimeout(error: unknown): boolean {
   return error instanceof Error
     && /MCP error\s+-32001:\s*Request timed out/i.test(error.message);
+}
+
+// A JSON-RPC error reply from the peer, as opposed to the SDK's own connection-closed (-32000) or
+// request-timeout (-32001) errors.
+function isPeerErrorReply(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const match = error.message.match(/MCP error\s+(-?\d+):/i);
+  return Boolean(match) && !["-32000", "-32001"].includes(match![1]);
 }
 
 function isSafeReadOnlyTool(name: string): boolean {
