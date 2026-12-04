@@ -10,6 +10,7 @@ function textResult(text: string): McpToolCallResult {
 function nativePeer(calls: string[], options: {
   extensionEnabled?: boolean;
   serviceWorkers?: string[];
+  workerAppearsAfterListCalls?: number;
   beforeTabIds?: number[];
   pages?: string[];
   agentTabCount?: number;
@@ -22,6 +23,7 @@ function nativePeer(calls: string[], options: {
   abortRefused?: boolean;
 } = {}): McpPeer {
   let createdUrl: string | undefined;
+  let listCalls = 0;
   return {
     async listTools() {
       return ["list_pages", "new_page", "select_page", "close_page", "evaluate_script", "list_extensions", "click"]
@@ -35,7 +37,9 @@ function nativePeer(calls: string[], options: {
           : '## Extensions\nid=controller "ChatGPT Controller" v0.10.11 Enabled');
       }
       if (name === "list_pages") {
-        const workers = options.serviceWorkers ?? ["sw-9"];
+        listCalls++;
+        const workers = listCalls <= (options.workerAppearsAfterListCalls ?? 0)
+          ? [] : options.serviceWorkers ?? ["sw-9"];
         const pageLines = (options.pages ?? ["1: Existing (https://example.com/)"])
           .map(line => createdUrl && options.changeExistingTitleAfterCreate
             ? line.replace("2: https://chatgpt.com/", "2: ChatGPT (https://chatgpt.com/") + (line.startsWith("2: https://chatgpt.com/") ? ")" : "")
@@ -324,15 +328,47 @@ test("user-owned new_page bypasses the agent cap even when three agent tabs alre
   await router.close();
 });
 
-test("new_page fails before side effects when Controller grouping is unavailable", async () => {
+test("agent new_page falls back to an unleased native background page when Controller is not enabled", async () => {
   const calls: string[] = [];
   const router = new BrowserBackendRouter({
     legacy: async () => nativePeer(calls, { extensionEnabled: false }),
   });
   const result = await router.callTool("new_page", { url: "https://example.com/new" });
-  assert.equal(result.isError, true);
-  assert.match((result.content[0] as { text?: string })?.text ?? "", /service worker is unavailable/);
+  assert.equal(result.isError, undefined);
+  assert.match(JSON.stringify(result.content), /not installed or not enabled.*not leased, grouped or auto-closed/);
+  assert.equal(calls.filter((call) => call.startsWith("list_pages:")).length, 0);
+  assert.deepEqual(calls.filter((call) => call.startsWith("new_page:")), [
+    'new_page:{"url":"https://example.com/new","background":true}',
+  ]);
+  assert.equal(calls.some((call) => call.startsWith("evaluate_script:")), false);
+  await router.close();
+});
+
+test("agent new_page waits for an enabled Controller whose service worker is briefly absent", async () => {
+  const calls: string[] = [];
+  const router = new BrowserBackendRouter({
+    legacy: async () => nativePeer(calls, { workerAppearsAfterListCalls: 2 }),
+  });
+  const result = await router.callTool("new_page", { url: "https://example.com/new" });
+  assert.equal(result.isError, undefined);
+  assert.match(JSON.stringify(result.content), /Created background agent pageId 42/);
   assert.equal(calls.some((call) => call.startsWith("new_page:")), false);
+  await router.close();
+});
+
+test("agent new_page falls back when an enabled Controller's service worker never appears", async () => {
+  const calls: string[] = [];
+  const router = new BrowserBackendRouter({
+    legacy: async () => nativePeer(calls, { serviceWorkers: [] }),
+  });
+  const result = await router.callTool("new_page", { url: "https://example.com/new", tabOwnership: "agent" });
+  assert.equal(result.isError, undefined);
+  assert.match(JSON.stringify(result.content), /enabled but its service worker is unavailable/);
+  assert.equal(calls.filter((call) => call.startsWith("list_pages:")).length, 4);
+  assert.deepEqual(calls.filter((call) => call.startsWith("new_page:")), [
+    'new_page:{"url":"https://example.com/new","background":true}',
+  ]);
+  assert.equal(calls.some((call) => call.startsWith("evaluate_script:")), false);
   await router.close();
 });
 

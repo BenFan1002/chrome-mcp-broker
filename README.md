@@ -157,8 +157,12 @@ broker connector automatically prefers the already-installed local binary under
 The `ChatGPT Controller` unpacked extension must be updated to version
 `0.10.13` and reloaded from `C:\Code\chatgpt-session-rotator\extension`.
 The extension needs the additional `tabGroups` permission to collapse agent
-groups. The broker deliberately refuses an agent `new_page` **before creating
-anything** if the updated Controller API is unavailable. This does not affect
+groups. If the extension is not installed, not enabled, or its service worker
+does not appear in `list_pages` within about two seconds, an agent `new_page`
+opens an ordinary native background page instead and says in its result that
+the page is not leased, grouped or auto-closed. If the Controller is present but
+its lifecycle API is outdated or refuses the lease (for example at the tab cap),
+the broker still refuses **before creating anything**. This does not affect
 `tabOwnership="user"` and non-tab browser tools.
 
 Build and restart the broker after reloading the extension, ideally when no

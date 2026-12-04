@@ -88,6 +88,7 @@ export class BrowserBackendRouter implements McpPeer {
           + "immediately grouped and collapsed without taking browser focus. "
           + "Each agent page has a sliding idle lease; operations on its pageId renew the lease. "
           + "Idle agent tabs are closed automatically by the Controller extension. "
+          + "If the Controller is unavailable, an ordinary unleased background page is opened instead and the result says so. "
           + "Set tabOwnership='user' for a human-interactive tab (for example a rotator replacement); "
           + `user-owned tabs bypass agent grouping, the ${MAX_AGENT_TABS}-tab agent cap, and agent cleanup. `
           + "Do not use new_page merely to switch tabs: use select_page for an existing page. "
@@ -209,18 +210,26 @@ export class BrowserBackendRouter implements McpPeer {
       );
     }
 
-    // Fail before creating anything if the Controller bridge cannot be found.
-    const serviceWorkers = await findControllerServiceWorkers(
-      peer,
-      this.controllerExtensionName,
-    );
-    if (serviceWorkers.length === 0) {
-      return policyError(
-        `Cannot group a native CDP tab because the enabled '${this.controllerExtensionName}' service worker is unavailable.`,
+    let controller = await findControllerServiceWorkers(peer, this.controllerExtensionName);
+    // A worker that is restarting (extension reload or update) is briefly
+    // absent from list_pages even though the extension is enabled.
+    for (let attempt = 0; controller.enabled && controller.workers.length === 0 && attempt < 3; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      controller = await findControllerServiceWorkers(peer, this.controllerExtensionName);
+    }
+    if (controller.workers.length === 0) {
+      const nativeResult = await peer.callTool("new_page", { ...upstreamArgs, background: true });
+      if (nativeResult.isError) return nativeResult;
+      return appendText(
+        nativeResult,
+        `The '${this.controllerExtensionName}' extension `
+          + (controller.enabled ? "is enabled but its service worker is unavailable" : "is not installed or not enabled")
+          + ", so this is an ordinary native background page: it is not leased, grouped or auto-closed. "
+          + "Close it with close_page when finished.",
       );
     }
 
-    const workerId = serviceWorkers[0]!;
+    const workerId = controller.workers[0]!;
     this.agentWorkerId = workerId;
     const beforePages = parseNativePages(textContent(await peer.callTool("list_pages", {})));
     const created = await callControllerLeaseApi(peer, workerId, "create", {
@@ -334,8 +343,8 @@ export class BrowserBackendRouter implements McpPeer {
 
   private async controllerWorker(peer: McpPeer): Promise<string | undefined> {
     if (this.agentWorkerId) return this.agentWorkerId;
-    const ids = await findControllerServiceWorkers(peer, this.controllerExtensionName);
-    this.agentWorkerId = ids[0];
+    const { workers } = await findControllerServiceWorkers(peer, this.controllerExtensionName);
+    this.agentWorkerId = workers[0];
     return this.agentWorkerId;
   }
 }
@@ -411,7 +420,7 @@ function chatGptConversationId(value: string): string | undefined {
 async function findControllerServiceWorkers(
   peer: McpPeer,
   extensionName: string,
-): Promise<string[]> {
+): Promise<{ enabled: boolean; workers: string[] }> {
   const extensions = textContent(await peer.callTool("list_extensions", {}));
   const escapedName = escapeRegex(extensionName);
   const extensionMatch = new RegExp(
@@ -419,17 +428,18 @@ async function findControllerServiceWorkers(
     "im",
   ).exec(extensions);
   const extensionId = extensionMatch?.[1];
-  if (!extensionId) return [];
+  if (!extensionId) return { enabled: false, workers: [] };
 
   const pages = textContent(await peer.callTool("list_pages", {}));
   const workerPattern = new RegExp(
     `^\\s*(sw-\\d+)\\s*:\\s*chrome-extension://${escapeRegex(extensionId)}/\\S+\\s*$`,
     "gim",
   );
-  return [...pages.matchAll(workerPattern)]
+  const workers = [...pages.matchAll(workerPattern)]
     .map((match) => match[1])
     .filter((value): value is string => Boolean(value))
     .reverse();
+  return { enabled: true, workers };
 }
 
 function textContent(result: McpToolCallResult): string {
