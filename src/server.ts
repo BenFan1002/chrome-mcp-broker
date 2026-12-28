@@ -35,43 +35,23 @@ export async function createBrokerServer(
     res.json({ ok: true, ...upstream.health });
   });
 
+  // Stateless: each request gets its own protocol server, and all of them share one upstream.
   app.post("/mcp", async (req: Request, res: Response) => {
-    const protocolServer = createProtocolServer(upstream);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
+    const server = createProtocolServer(upstream);
+    res.once("close", () => void server.close().catch(() => undefined));
     try {
-      await protocolServer.connect(transport);
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
-      if (!res.headersSent) {
-        res.status(500).json({
-          jsonrpc: "2.0",
-          id: null,
-          error: {
-            code: -32603,
-            message: error instanceof Error ? error.message : String(error),
-          },
-        });
-      }
-    } finally {
-      if (res.writableEnded) {
-        await transport.close().catch(() => undefined);
-        await protocolServer.close().catch(() => undefined);
-      } else {
-        res.once("close", () => {
-          void transport.close().catch(() => undefined);
-          void protocolServer.close().catch(() => undefined);
-        });
-      }
+      if (res.headersSent) return;
+      const message = error instanceof Error ? error.message : String(error);
+      res.status(500).json(rpcError(-32603, message));
     }
   });
 
-  app.get("/mcp", (_req: Request, res: Response) => {
-    res.status(405).json(mcpMethodNotAllowed());
-  });
-  app.delete("/mcp", (_req: Request, res: Response) => {
-    res.status(405).json(mcpMethodNotAllowed());
+  app.all("/mcp", (_req: Request, res: Response) => {
+    res.status(405).json(rpcError(-32000, "Method not allowed."));
   });
 
   const httpServer = await listen(app.listen.bind(app), host, port);
@@ -112,12 +92,8 @@ function createProtocolServer(upstream: ChromeUpstream): Server {
   return server;
 }
 
-function mcpMethodNotAllowed() {
-  return {
-    jsonrpc: "2.0",
-    id: null,
-    error: { code: -32000, message: "Method not allowed." },
-  };
+function rpcError(code: number, message: string) {
+  return { jsonrpc: "2.0", id: null, error: { code, message } };
 }
 
 function listen(

@@ -49,20 +49,18 @@ export function createBoundedDiagnosticLogger(
     if (bufferedBytes === 0) return;
     const payload = buffered;
     const payloadBytes = bufferedBytes;
-    if (currentBytes > 0 && currentBytes + payloadBytes > options.maxBytes) {
-      rotate(file, options.backups);
-      currentBytes = 0;
-    }
-
     try {
+      if (currentBytes > 0 && currentBytes + payloadBytes > options.maxBytes) {
+        rotate(file, options.backups);
+        currentBytes = 0;
+      }
       appendFileSync(file, payload, "utf8");
       currentBytes += payloadBytes;
       buffered = "";
       bufferedBytes = 0;
     } catch {
-      // The timer calls flush too, so a failing disk must never throw and
-      // crash the broker. Keep the payload for the next retry, but do not
-      // let a dead disk grow the in-memory buffer without bound.
+      // An error thrown from the timer would crash the broker. Keep the entries for the next
+      // attempt, but not without limit.
       if (bufferedBytes > options.maxBytes) {
         buffered = "";
         bufferedBytes = 0;
