@@ -64,7 +64,8 @@ export class TabController {
     if (result.isError) throw new TabError(textOf(result));
     const reply = parseReply(textOf(result));
     if (!reply) throw new TabError("The tab controller extension returned an unreadable reply.");
-    if (reply.ok === false) throw new TabError(String(reply.reason ?? "The tab controller refused."));
+    if (reply.ok === false)
+      throw new TabError(String(reply.reason ?? "The tab controller refused."));
     return reply;
   }
 }

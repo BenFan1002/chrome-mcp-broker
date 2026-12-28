@@ -68,7 +68,9 @@ test("read-only list_pages retries once after a transport death", async () => {
   let connects = 0;
   let firstClosed = 0;
   const first: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       throw new Error("MCP error -32000: Connection closed");
     },
@@ -77,7 +79,9 @@ test("read-only list_pages retries once after a transport death", async () => {
     },
   };
   const second: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       return { content: [{ type: "text", text: "recovered" }], isError: false };
     },
@@ -98,9 +102,13 @@ test("read-only list_pages retries once after a transport death", async () => {
 test("concurrent identical list_pages calls share one upstream request", async () => {
   let calls = 0;
   let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const peer: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       calls += 1;
       await gate;
@@ -119,14 +127,19 @@ test("concurrent identical list_pages calls share one upstream request", async (
   release();
   const results = await Promise.all([first, second, third]);
   assert.equal(calls, 1);
-  assert.equal(results.every((result) => result.isError === false), true);
+  assert.equal(
+    results.every((result) => result.isError === false),
+    true,
+  );
 });
 
 test("unsafe tool is not replayed after a transport death", async () => {
   let connects = 0;
   let calls = 0;
   const first: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       calls += 1;
       throw new Error("MCP error -32000: Connection closed");
@@ -134,7 +147,9 @@ test("unsafe tool is not replayed after a transport death", async () => {
     async close() {},
   };
   const second: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       calls += 1;
       return { content: [], isError: false };
@@ -177,10 +192,7 @@ test("tool request timeout does not evict the shared peer", async () => {
     return peer;
   });
 
-  await assert.rejects(
-    () => upstream.callTool("list_pages", {}),
-    /Request timed out/,
-  );
+  await assert.rejects(() => upstream.callTool("list_pages", {}), /Request timed out/);
   const result = await upstream.callTool("list_pages", {});
 
   assert.equal(connects, 1);
@@ -192,7 +204,9 @@ test("an error reply for an unknown tool keeps the shared peer", async () => {
   let connects = 0;
   let closed = 0;
   const peer: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool(name) {
       if (name === "--help") throw new Error("MCP error -32602: Tool --help not found");
       return { content: [{ type: "text", text: "ok" }], isError: false };
@@ -220,7 +234,9 @@ test("repeated list_pages timeouts never create a second remote-debugging connec
   let connects = 0;
   let closed = 0;
   const peer: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       throw new Error("MCP error -32001: Request timed out");
     },
@@ -246,7 +262,9 @@ test("repeated list_pages timeouts never create a second remote-debugging connec
 test("successful tool call resets timeout streak and records Chrome health", async () => {
   let calls = 0;
   const peer: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       calls += 1;
       if (calls === 1) throw new Error("MCP error -32001: Request timed out");
@@ -270,7 +288,9 @@ test("diagnostic logger records tool call start and timeout with elapsed time", 
   const entries: Array<Record<string, unknown>> = [];
   let nowMs = 1_000;
   const peer: McpPeer = {
-    async listTools() { return []; },
+    async listTools() {
+      return [];
+    },
     async callTool() {
       nowMs = 1_750;
       throw new Error("MCP error -32001: Request timed out");
@@ -299,8 +319,12 @@ test("diagnostic logger records tool call start and timeout with elapsed time", 
 test("a failed connection is not cached, so the next call connects again", async () => {
   let connects = 0;
   const peer: McpPeer = {
-    async listTools() { return []; },
-    async callTool() { return { content: [], isError: false }; },
+    async listTools() {
+      return [];
+    },
+    async callTool() {
+      return { content: [], isError: false };
+    },
     async close() {},
   };
   const upstream = new ChromeUpstream(async () => {

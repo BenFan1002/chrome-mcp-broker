@@ -57,21 +57,17 @@ test("stdio proxy forwards tools/list and tools/call to the broker", async (t) =
   const tools = await client.listTools();
   assert.equal(tools.tools[0]?.name, "list_pages");
 
-  const result = await client.callTool(
-    { name: "list_pages", arguments: {} },
-    CallToolResultSchema,
-  );
+  const result = await client.callTool({ name: "list_pages", arguments: {} }, CallToolResultSchema);
   assert.equal(result.isError, false);
   const content = result.content as Array<{ type?: string; text?: string }>;
-  assert.match(
-    String(content[0]?.text),
-    /ChatGPT/,
-  );
+  assert.match(String(content[0]?.text), /ChatGPT/);
   assert.equal(upstreamConnects, 1);
 });
 
 function definedEnvironment(): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
   );
 }

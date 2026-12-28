@@ -48,12 +48,21 @@ function harness(options: { canCollapse?: boolean; failGrouping?: boolean } = {}
     },
     windows: { getLastFocused: async () => ({ id: 7 }) },
     tabs: {
-      create: async ({ url, windowId, active }: { url: string; windowId: number; active: boolean }) => {
+      create: async ({
+        url,
+        windowId,
+        active,
+      }: {
+        url: string;
+        windowId: number;
+        active: boolean;
+      }) => {
         const tab = { id: ++nextTab, windowId, active, url, groupId: -1 };
         tabs.set(tab.id, tab);
         return tab;
       },
-      query: async ({ windowId }: { windowId: number }) => [...tabs.values()].filter(t => t.windowId === windowId),
+      query: async ({ windowId }: { windowId: number }) =>
+        [...tabs.values()].filter((t) => t.windowId === windowId),
       group: async ({ tabIds, groupId }: { tabIds: number[]; groupId?: number }) => {
         if (options.failGrouping) throw new Error("cannot group");
         const id = groupId ?? ++nextGroup;
@@ -70,35 +79,51 @@ function harness(options: { canCollapse?: boolean; failGrouping?: boolean } = {}
         tabs.delete(id);
         for (const handler of removedHandlers) handler(id);
       },
-      onRemoved: { addListener: (listener: (tabId: number) => void) => removedHandlers.push(listener) },
-      onUpdated: { addListener: () => {} },
-      onActivated: { addListener: (listener: (info: { tabId: number }) => void) => activatedHandlers.push(listener) },
-    },
-    ...(options.canCollapse === false ? {} : {
-      tabGroups: {
-        update: async (id: number, settings: { title: string; collapsed: boolean }) => {
-          groups.set(id, settings);
-        },
+      onRemoved: {
+        addListener: (listener: (tabId: number) => void) => removedHandlers.push(listener),
       },
-    }),
+      onUpdated: { addListener: () => {} },
+      onActivated: {
+        addListener: (listener: (info: { tabId: number }) => void) =>
+          activatedHandlers.push(listener),
+      },
+    },
+    ...(options.canCollapse === false
+      ? {}
+      : {
+          tabGroups: {
+            update: async (id: number, settings: { title: string; collapsed: boolean }) => {
+              groups.set(id, settings);
+            },
+          },
+        }),
     alarms: {
       create: () => {},
-      onAlarm: { addListener: (listener: (alarm: { name: string }) => void) => alarmHandlers.push(listener) },
+      onAlarm: {
+        addListener: (listener: (alarm: { name: string }) => void) => alarmHandlers.push(listener),
+      },
     },
   };
   class FakeDate extends Date {
-    static override now() { return now; }
+    static override now() {
+      return now;
+    }
   }
   const context = vm.createContext({ chrome, Date: FakeDate, console, structuredClone });
-  vm.runInContext(
-    readFileSync(join(process.cwd(), "extension", "tab-leases.js"), "utf8"),
-    context,
-  );
-  const api = (context as unknown as { __controllerAgentTabs: Harness["api"] }).__controllerAgentTabs;
+  vm.runInContext(readFileSync(join(process.cwd(), "extension", "tab-leases.js"), "utf8"), context);
+  const api = (context as unknown as { __controllerAgentTabs: Harness["api"] })
+    .__controllerAgentTabs;
   return {
-    api, tabs, groups, storage,
-    advance: (ms) => { now += ms; },
-    alarm: () => { for (const handler of alarmHandlers) handler({ name: "agent-tabs/sweep" }); },
+    api,
+    tabs,
+    groups,
+    storage,
+    advance: (ms) => {
+      now += ms;
+    },
+    alarm: () => {
+      for (const handler of alarmHandlers) handler({ name: "agent-tabs/sweep" });
+    },
     activate: (tabId) => {
       const tab = tabs.get(tabId)!;
       tab.active = true;
@@ -114,7 +139,8 @@ test("leased tabs are created inactive, grouped and collapsed, and capped at thr
     assert.equal(result.ok, true);
     assert.equal(h.tabs.get(Number(result.tabId))?.active, false);
     assert.deepEqual(JSON.parse(JSON.stringify(h.groups.get(Number(result.groupId)))), {
-      title: "Agent", collapsed: true,
+      title: "Agent",
+      collapsed: true,
     });
   }
   assert.equal(h.groups.size, 1, "reuse one collapsed group");
@@ -152,13 +178,19 @@ test("user activation releases lease; the former agent tab is never auto-deleted
 
 test("grouping failure removes the created tab instead of stranding an orphan", async () => {
   const h = harness({ failGrouping: true });
-  await assert.rejects(h.api.create({ url: "https://example.com/", idleMs: 600_000 }), /cannot group/);
+  await assert.rejects(
+    h.api.create({ url: "https://example.com/", idleMs: 600_000 }),
+    /cannot group/,
+  );
   assert.equal(h.tabs.size, 0);
 });
 
 test("without tabGroups permission, fail before creating any tab", async () => {
   const h = harness({ canCollapse: false });
-  await assert.rejects(h.api.create({ url: "https://example.com/", idleMs: 600_000 }), /tabGroups permission/);
+  await assert.rejects(
+    h.api.create({ url: "https://example.com/", idleMs: 600_000 }),
+    /tabGroups permission/,
+  );
   assert.equal(h.tabs.size, 0);
 });
 
@@ -197,7 +229,10 @@ test("rollback never closes an adopted or already bound user tab", async () => {
   const url = "https://example.com/retained";
   const created = await h.api.create({ url, idleMs: 600_000 });
   const tabId = Number(created.tabId);
-  assert.equal((await h.api.abort({ tabId, groupId: Number(created.groupId), url: url + "/wrong" })).closed, false);
+  assert.equal(
+    (await h.api.abort({ tabId, groupId: Number(created.groupId), url: url + "/wrong" })).closed,
+    false,
+  );
   assert.equal(h.tabs.has(tabId), true);
   assert.equal((await h.api.bind({ tabId, pageId: 42 })).ok, true);
   assert.equal((await h.api.abort({ tabId, groupId: Number(created.groupId), url })).closed, false);

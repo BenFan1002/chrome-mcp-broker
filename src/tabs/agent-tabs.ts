@@ -126,7 +126,8 @@ export class AgentTabs {
       try {
         const listing = await this.peer.callTool("list_pages", {});
         const [page, ...others] = parsePages(textOf(listing)).filter(
-          ({ pageId, url }) => !known.has(pageId) && URL.canParse(url) && new URL(url).href === target,
+          ({ pageId, url }) =>
+            !known.has(pageId) && URL.canParse(url) && new URL(url).href === target,
         );
         if (page && others.length === 0) return { page, listing };
       } catch {

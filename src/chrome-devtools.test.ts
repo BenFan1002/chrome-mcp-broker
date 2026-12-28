@@ -3,13 +3,21 @@ import { join } from "node:path";
 import test from "node:test";
 import { resolveServerCommand } from "./chrome-devtools.js";
 
-const FLAGS = ["--autoConnect", "--channel=stable", "--categoryExtensions", "--no-usage-statistics"];
+const FLAGS = [
+  "--autoConnect",
+  "--channel=stable",
+  "--categoryExtensions",
+  "--no-usage-statistics",
+];
 
 test("without a local install, npx runs the pinned version", () => {
-  assert.deepEqual(resolveServerCommand({}, () => false), {
-    command: "npx",
-    args: ["-y", "chrome-devtools-mcp@1.12.0", ...FLAGS],
-  });
+  assert.deepEqual(
+    resolveServerCommand({}, () => false),
+    {
+      command: "npx",
+      args: ["-y", "chrome-devtools-mcp@1.12.0", ...FLAGS],
+    },
+  );
 });
 
 test("a local install is preferred to npx", () => {

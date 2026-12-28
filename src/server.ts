@@ -4,10 +4,7 @@ import type { Request, Response } from "express";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { ChromeUpstream } from "./upstream.js";
 import { VERSION } from "./version.js";
 
@@ -83,11 +80,11 @@ function createProtocolServer(upstream: ChromeUpstream): Server {
     { capabilities: { tools: {} } },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: await upstream.listTools() as never[],
+    tools: (await upstream.listTools()) as never[],
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
-    return await upstream.callTool(request.params.name, args) as never;
+    return (await upstream.callTool(request.params.name, args)) as never;
   });
   return server;
 }

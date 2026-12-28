@@ -41,15 +41,11 @@ test("two downstream HTTP clients share one upstream peer", async (t) => {
 
   const first = await connectClient("test-first", broker.mcpUrl);
   const second = await connectClient("test-second", broker.mcpUrl);
-  t.after(async () => Promise.all([
-    first.close().catch(() => undefined),
-    second.close().catch(() => undefined),
-  ]));
+  t.after(async () =>
+    Promise.all([first.close().catch(() => undefined), second.close().catch(() => undefined)]),
+  );
 
-  const [firstTools, secondTools] = await Promise.all([
-    first.listTools(),
-    second.listTools(),
-  ]);
+  const [firstTools, secondTools] = await Promise.all([first.listTools(), second.listTools()]);
   assert.equal(firstTools.tools[0]?.name, "list_pages");
   assert.equal(secondTools.tools[0]?.name, "list_pages");
 
@@ -64,8 +60,12 @@ test("two downstream HTTP clients share one upstream peer", async (t) => {
 
 test("health endpoint reports broker and upstream state", async (t) => {
   const upstream = new ChromeUpstream(async () => ({
-    async listTools() { return []; },
-    async callTool() { return { content: [], isError: false }; },
+    async listTools() {
+      return [];
+    },
+    async callTool() {
+      return { content: [], isError: false };
+    },
     async close() {},
   }));
   const broker = await createBrokerServer({ host: "127.0.0.1", port: 0, upstream });

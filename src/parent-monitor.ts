@@ -13,7 +13,8 @@ export interface ParentMonitor {
 
 export function createParentMonitor(options: ParentMonitorOptions): ParentMonitor {
   const isProcessAlive = options.isProcessAlive ?? processExists;
-  const schedule = options.schedule ?? ((callback, intervalMs) => setInterval(callback, intervalMs));
+  const schedule =
+    options.schedule ?? ((callback, intervalMs) => setInterval(callback, intervalMs));
   const cancel = options.cancel ?? ((timer) => clearInterval(timer));
   let stopped = false;
   let triggered = false;
@@ -40,8 +41,8 @@ function processExists(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error instanceof Error
-      && "code" in error
-      && (error as NodeJS.ErrnoException).code === "EPERM";
+    return (
+      error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "EPERM"
+    );
   }
 }

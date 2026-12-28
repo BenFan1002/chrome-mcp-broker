@@ -9,7 +9,12 @@ import { VERSION } from "./version.js";
 // 1.12.0 stopped emulating focus on tabs no tool has touched, which used to break in-page fullscreen
 // in the user's own tabs.
 const PACKAGE = "chrome-devtools-mcp@1.12.0";
-const FLAGS = ["--autoConnect", "--channel=stable", "--categoryExtensions", "--no-usage-statistics"];
+const FLAGS = [
+  "--autoConnect",
+  "--channel=stable",
+  "--categoryExtensions",
+  "--no-usage-statistics",
+];
 
 // Shorter than the 20 s many clients wait, so they see the timeout instead of giving up first.
 const LIST_PAGES_TIMEOUT_MS = 15_000;

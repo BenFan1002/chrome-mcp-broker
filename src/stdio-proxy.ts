@@ -10,9 +10,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "./version.js";
 
-const brokerUrl = new URL(
-  process.env.CHROME_MCP_BROKER_URL?.trim() || "http://127.0.0.1:8790/mcp",
-);
+const brokerUrl = new URL(process.env.CHROME_MCP_BROKER_URL?.trim() || "http://127.0.0.1:8790/mcp");
 
 const brokerClient = new Client({
   name: "chrome-mcp-proxy-stdio-upstream",
@@ -46,10 +44,7 @@ let shuttingDown = false;
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  await Promise.allSettled([
-    proxyServer.close(),
-    brokerClient.close(),
-  ]);
+  await Promise.allSettled([proxyServer.close(), brokerClient.close()]);
   process.exit(0);
 }
 

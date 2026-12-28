@@ -2,6 +2,8 @@
   "name": "chrome-mcp-broker",
   "version": "0.1.0",
   "private": true,
+  "description": "Share one logged-in Chrome between several AI agents.",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.19 <27"
@@ -11,10 +13,14 @@
     "chrome-mcp-proxy-stdio": "dist/stdio-proxy.js"
   },
   "scripts": {
+    "start": "node dist/main.js",
     "build": "tsc -p tsconfig.json",
+    "check": "npm run format:check && npm run typecheck && npm test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "smoke": "npm run build && node scripts/smoke.mjs",
     "test": "tsx --test --test-concurrency=1 \"src/**/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "smoke:two-clients": "node scripts/smoke-two-clients.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0"
@@ -22,7 +28,11 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^25.9.1",
+    "prettier": "^3.10.3",
     "tsx": "^4.22.3",
     "typescript": "^6.0.3"
+  },
+  "prettier": {
+    "printWidth": 100
   }
 }
