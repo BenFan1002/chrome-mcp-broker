@@ -5,7 +5,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createBrokerServer } from "./server.js";
-import { ChromeUpstream, type McpPeer } from "./upstream.js";
+import type { McpPeer } from "./mcp-peer.js";
+import { ChromeUpstream } from "./upstream.js";
 
 test("stdio proxy forwards tools/list and tools/call to the broker", async (t) => {
   let upstreamConnects = 0;

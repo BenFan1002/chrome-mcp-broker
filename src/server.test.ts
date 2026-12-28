@@ -4,7 +4,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createBrokerServer } from "./server.js";
-import { ChromeUpstream, type McpPeer } from "./upstream.js";
+import type { McpPeer } from "./mcp-peer.js";
+import { ChromeUpstream } from "./upstream.js";
 
 test("two downstream HTTP clients share one upstream peer", async (t) => {
   let connects = 0;
@@ -73,15 +74,10 @@ test("health endpoint reports broker and upstream state", async (t) => {
   const before = await fetch(broker.healthUrl).then((response) => response.json());
   assert.deepEqual(before, {
     ok: true,
-    upstream: "idle",
     transport: "idle",
     chrome: "unknown",
     consecutiveTimeouts: 0,
     lastSuccessfulToolCallAt: null,
-    backends: {
-      fastExtension: { chrome: "unknown", consecutiveTimeouts: 0, lastSuccessfulToolCallAt: null },
-      legacyCdp: { chrome: "unknown", consecutiveTimeouts: 0, lastSuccessfulToolCallAt: null },
-    },
   });
 
   const client = await connectClient("health-client", broker.mcpUrl);
@@ -91,13 +87,10 @@ test("health endpoint reports broker and upstream state", async (t) => {
 
   const after = await fetch(broker.healthUrl).then((response) => response.json());
   assert.equal(after.ok, true);
-  assert.equal(after.upstream, "connected");
   assert.equal(after.transport, "connected");
   assert.equal(after.chrome, "healthy");
   assert.equal(after.consecutiveTimeouts, 0);
   assert.equal(typeof after.lastSuccessfulToolCallAt, "string");
-  assert.equal(after.backends.legacyCdp.chrome, "healthy");
-  assert.equal(after.backends.fastExtension.chrome, "unknown");
 });
 
 async function connectClient(name: string, url: string): Promise<Client> {

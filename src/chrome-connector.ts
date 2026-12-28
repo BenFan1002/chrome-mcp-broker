@@ -7,7 +7,7 @@ import type {
   McpPeer,
   McpToolCallResult,
   McpToolDefinition,
-} from "./upstream.js";
+} from "./mcp-peer.js";
 
 export interface ChromeConnectorConfig {
   command: string;

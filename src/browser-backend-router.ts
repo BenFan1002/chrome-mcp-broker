@@ -3,7 +3,7 @@ import type {
   McpPeer,
   McpToolCallResult,
   McpToolDefinition,
-} from "./upstream.js";
+} from "./mcp-peer.js";
 
 const CONTROLLER_EXTENSION_NAME = "ChatGPT Controller";
 const MAX_AGENT_TABS = 3;
@@ -130,10 +130,6 @@ export class BrowserBackendRouter implements McpPeer {
     };
     if (!TAB_LIFECYCLE_TOOLS.has(name)) return await operation();
     return await this.runTabLifecycle(operation);
-  }
-
-  backendForTool(_name: string): "legacy-cdp" {
-    return "legacy-cdp";
   }
 
   async close(): Promise<void> {

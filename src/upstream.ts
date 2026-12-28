@@ -1,323 +1,139 @@
-export interface McpToolDefinition {
-  name: string;
-  description?: string;
-  inputSchema: Record<string, unknown>;
-  [key: string]: unknown;
-}
+import { ChromeHealth, type ChromeHealthSnapshot } from "./chrome-health.js";
+import type { McpConnector, McpPeer, McpToolCallResult, McpToolDefinition } from "./mcp-peer.js";
+import { classifyFailure } from "./peer-failure.js";
 
-export interface McpToolCallResult {
-  content: unknown[];
-  isError?: boolean;
-  [key: string]: unknown;
-}
+// Safe to share between callers and to repeat after a lost connection, because it changes nothing.
+const READ_ONLY_TOOLS = new Set(["list_pages"]);
 
-export interface McpPeer {
-  listTools(): Promise<McpToolDefinition[]>;
-  callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult>;
-  backendForTool?(name: string): "fast-extension" | "legacy-cdp" | undefined;
-  close(): Promise<void>;
-}
-
-export type McpConnector = () => Promise<McpPeer>;
-
-export interface ChromeUpstreamHealth {
+export interface ChromeUpstreamHealth extends ChromeHealthSnapshot {
   transport: "idle" | "connecting" | "connected";
-  chrome: "unknown" | "healthy" | "degraded" | "unreachable";
-  consecutiveTimeouts: number;
-  lastSuccessfulToolCallAt: string | null;
-  backends: {
-    fastExtension: BackendHealthSnapshot;
-    legacyCdp: BackendHealthSnapshot;
-  };
-}
-
-export interface BackendHealthSnapshot {
-  chrome: "unknown" | "healthy" | "degraded" | "unreachable";
-  consecutiveTimeouts: number;
-  lastSuccessfulToolCallAt: string | null;
 }
 
 export interface ChromeUpstreamOptions {
-  timeoutUnreachableThreshold?: number;
-  now?: () => Date;
-  clockMs?: () => number;
+  now?: () => number;
   diagnosticLog?: (entry: Record<string, unknown>) => void;
 }
 
+/**
+ * The single connection to Chrome that every client shares.
+ *
+ * It connects on first use and is replaced only once it is known to be dead. A new connection can make
+ * Chrome ask the user to allow remote debugging again, so a slow or failing call never triggers one.
+ */
 export class ChromeUpstream {
   private connection: Promise<McpPeer> | undefined;
-  private connectionState: "idle" | "connecting" | "connected" = "idle";
-  private readonly backendHealth = {
-    "fast-extension": freshBackendHealth(),
-    "legacy-cdp": freshBackendHealth(),
-  };
+  private transport: ChromeUpstreamHealth["transport"] = "idle";
   private nextRequestId = 1;
-  private readonly inFlightReadTools = new Map<string, Promise<McpToolCallResult>>();
+  private readonly chrome = new ChromeHealth();
+  private readonly sharedReads = new Map<string, Promise<McpToolCallResult>>();
+  private readonly now: () => number;
+  private readonly log: (entry: Record<string, unknown>) => void;
 
   constructor(
     private readonly connectPeer: McpConnector,
-    private readonly options: ChromeUpstreamOptions = {},
-  ) {}
-
-  get status(): "idle" | "connecting" | "connected" {
-    return this.connectionState;
+    options: ChromeUpstreamOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.log = options.diagnosticLog ?? (() => undefined);
   }
 
   get health(): ChromeUpstreamHealth {
-    const fast = this.backendHealth["fast-extension"];
-    const legacy = this.backendHealth["legacy-cdp"];
-    return {
-      transport: this.connectionState,
-      chrome: worstChromeState(fast.chrome, legacy.chrome),
-      consecutiveTimeouts: Math.max(fast.consecutiveTimeouts, legacy.consecutiveTimeouts),
-      lastSuccessfulToolCallAt: latestIso(fast.lastSuccessfulToolCallAt, legacy.lastSuccessfulToolCallAt),
-      backends: {
-        fastExtension: { ...fast },
-        legacyCdp: { ...legacy },
-      },
-    };
+    return { transport: this.transport, ...this.chrome.snapshot() };
   }
 
   async listTools(): Promise<McpToolDefinition[]> {
-    return await this.withPeer(
-      (peer) => peer.listTools(),
-      { retryTransportOnce: true, trackChrome: false },
-    );
+    return await this.withPeer((peer) => peer.listTools(), { repeatable: true });
   }
 
-  async callTool(
-    name: string,
-    args: Record<string, unknown>,
-  ): Promise<McpToolCallResult> {
-    if (isSafeReadOnlyTool(name)) {
-      const key = `${name}:${stableJson(args)}`;
-      const existing = this.inFlightReadTools.get(key);
-      if (existing) return await existing;
-      const pending = this.callToolUncoalesced(name, args).finally(() => {
-        if (this.inFlightReadTools.get(key) === pending) this.inFlightReadTools.delete(key);
-      });
-      this.inFlightReadTools.set(key, pending);
-      return await pending;
-    }
-    return await this.callToolUncoalesced(name, args);
-  }
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
+    if (!READ_ONLY_TOOLS.has(name)) return await this.trackedCall(name, args);
 
-  private async callToolUncoalesced(
-    name: string,
-    args: Record<string, unknown>,
-  ): Promise<McpToolCallResult> {
-    const backend = await this.resolveBackend(name);
-    const requestId = this.nextRequestId++;
-    const startedAt = this.options.clockMs?.() ?? Date.now();
-    this.options.diagnosticLog?.({
-      event: "tool-call-start",
-      tool: name,
-      requestId,
-      backend,
-    });
-    const retrySafe = isSafeReadOnlyTool(name);
-    try {
-      const result = await this.withPeer(
-        (peer) => peer.callTool(name, args),
-        {
-          retryTransportOnce: retrySafe,
-          trackChrome: true,
-          backend,
-        },
-      );
-      this.options.diagnosticLog?.({
-        event: "tool-call-success",
-        tool: name,
-        requestId,
-        backend,
-        elapsedMs: (this.options.clockMs?.() ?? Date.now()) - startedAt,
-      });
-      return result;
-    } catch (error) {
-      const elapsedMs = (this.options.clockMs?.() ?? Date.now()) - startedAt;
-      if (isRequestTimeout(error)) {
-        this.options.diagnosticLog?.({
-          event: "tool-call-timeout",
-          tool: name,
-          requestId,
-          elapsedMs,
-          backend,
-          consecutiveTimeouts: backend ? this.backendHealth[backend].consecutiveTimeouts : this.health.consecutiveTimeouts,
-        });
-      } else {
-        this.options.diagnosticLog?.({
-          event: "tool-call-error",
-          tool: name,
-          requestId,
-          backend,
-          elapsedMs,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      throw error;
+    const key = `${name}:${JSON.stringify(args)}`;
+    let read = this.sharedReads.get(key);
+    if (!read) {
+      read = this.trackedCall(name, args).finally(() => this.sharedReads.delete(key));
+      this.sharedReads.set(key, read);
     }
+    return await read;
   }
 
   async close(): Promise<void> {
-    const pending = this.connection;
-    this.connection = undefined;
-    this.connectionState = "idle";
-    if (!pending) return;
-    try {
-      const peer = await pending;
-      await peer.close().catch(() => undefined);
-    } catch {
-      // A failed connection has nothing durable left to close.
-    }
+    const connection = this.connection;
+    if (!connection) return;
+    this.forget(connection);
+    const peer = await connection.catch(() => undefined);
+    await peer?.close().catch(() => undefined);
   }
 
-  private getPeer(): Promise<McpPeer> {
-    if (this.connection) return this.connection;
-    this.connectionState = "connecting";
-    const pending = this.connectPeer()
-      .then((peer) => {
-        if (this.connection === pending) this.connectionState = "connected";
-        return peer;
-      })
-      .catch((error) => {
-        if (this.connection === pending) {
-          this.connection = undefined;
-          this.connectionState = "idle";
-        }
-        throw error;
+  private async trackedCall(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolCallResult> {
+    const call = { tool: name, requestId: this.nextRequestId++ };
+    const startedAt = this.now();
+    this.log({ event: "tool-call-start", ...call });
+    try {
+      const result = await this.withPeer((peer) => peer.callTool(name, args), {
+        repeatable: READ_ONLY_TOOLS.has(name),
       });
-    this.connection = pending;
-    return pending;
-  }
-
-  private async withPeer<T>(
-    operation: (peer: McpPeer) => Promise<T>,
-    behavior: {
-      retryTransportOnce: boolean;
-      trackChrome: boolean;
-      backend?: "fast-extension" | "legacy-cdp";
-    },
-    retriesRemaining = 1,
-  ): Promise<T> {
-    const pending = this.getPeer();
-    let peer: McpPeer;
-    try {
-      peer = await pending;
-    } catch (error) {
-      if (this.connection === pending) {
-        this.connection = undefined;
-        this.connectionState = "idle";
-      }
-      throw error;
-    }
-
-    try {
-      const result = await operation(peer);
-      if (behavior.trackChrome) this.markChromeSuccess(behavior.backend);
+      const finishedAt = this.now();
+      this.chrome.recordSuccess(new Date(finishedAt));
+      this.log({ event: "tool-call-success", ...call, elapsedMs: finishedAt - startedAt });
       return result;
     } catch (error) {
-      if (isRequestTimeout(error)) {
-        if (behavior.trackChrome) this.markChromeTimeout(behavior.backend);
-        throw error;
-      }
-      // The peer answered (unknown tool, invalid arguments, ...), so it is alive. Replacing it would
-      // open a new remote-debugging connection that Chrome must authorize again.
-      if (isPeerErrorReply(error)) throw error;
-
-      if (behavior.trackChrome) this.markChromeError(behavior.backend);
-      await this.evictPeer(pending, peer);
-      if (behavior.retryTransportOnce && retriesRemaining > 0) {
-        return await this.withPeer(operation, behavior, retriesRemaining - 1);
-      }
+      const failure = classifyFailure(error);
+      this.chrome.recordFailure(failure);
+      this.log({
+        event: failure === "timeout" ? "tool-call-timeout" : "tool-call-error",
+        ...call,
+        elapsedMs: this.now() - startedAt,
+        ...(failure === "timeout"
+          ? { consecutiveTimeouts: this.chrome.snapshot().consecutiveTimeouts }
+          : { error: error instanceof Error ? error.message : String(error) }),
+      });
       throw error;
     }
   }
 
-  private async evictPeer(pending: Promise<McpPeer>, peer: McpPeer): Promise<void> {
-    if (this.connection === pending) {
-      this.connection = undefined;
-      this.connectionState = "idle";
-    }
-    await peer.close().catch(() => undefined);
-  }
-
-  private async resolveBackend(name: string): Promise<"fast-extension" | "legacy-cdp" | undefined> {
+  /** Runs one request, replacing a dead peer. Only repeatable requests are tried again on the new one. */
+  private async withPeer<T>(
+    request: (peer: McpPeer) => Promise<T>,
+    { repeatable }: { repeatable: boolean },
+  ): Promise<T> {
+    const connection = this.connect();
+    const peer = await connection;
     try {
-      const peer = await this.getPeer();
-      let backend = peer.backendForTool?.(name);
-      if (!backend && peer.backendForTool) {
-        await peer.listTools();
-        backend = peer.backendForTool(name);
-      }
-      return backend ?? "legacy-cdp";
-    } catch {
-      return undefined;
+      return await request(peer);
+    } catch (error) {
+      if (classifyFailure(error) !== "disconnected") throw error;
+      this.forget(connection);
+      await peer.close().catch(() => undefined);
+      if (!repeatable) throw error;
     }
+    return await this.withPeer(request, { repeatable: false });
   }
 
-  private markChromeSuccess(backend: "fast-extension" | "legacy-cdp" | undefined): void {
-    if (!backend) return;
-    const health = this.backendHealth[backend];
-    health.consecutiveTimeouts = 0;
-    health.chrome = "healthy";
-    health.lastSuccessfulToolCallAt = (this.options.now?.() ?? new Date()).toISOString();
+  private connect(): Promise<McpPeer> {
+    if (this.connection) return this.connection;
+    const connection = this.connectPeer().then(
+      (peer) => {
+        if (this.connection === connection) this.transport = "connected";
+        return peer;
+      },
+      (error) => {
+        this.forget(connection);
+        throw error;
+      },
+    );
+    this.connection = connection;
+    this.transport = "connecting";
+    return connection;
   }
 
-  private markChromeTimeout(backend: "fast-extension" | "legacy-cdp" | undefined): void {
-    if (!backend) return;
-    const health = this.backendHealth[backend];
-    health.consecutiveTimeouts += 1;
-    const threshold = this.options.timeoutUnreachableThreshold ?? 3;
-    health.chrome = health.consecutiveTimeouts >= threshold ? "unreachable" : "degraded";
+  // A later request may already have opened a new connection, which must stay.
+  private forget(connection: Promise<McpPeer>): void {
+    if (this.connection !== connection) return;
+    this.connection = undefined;
+    this.transport = "idle";
   }
-
-  private markChromeError(backend: "fast-extension" | "legacy-cdp" | undefined): void {
-    if (!backend) return;
-    this.backendHealth[backend].chrome = "degraded";
-  }
-
-}
-
-function freshBackendHealth(): BackendHealthSnapshot {
-  return { chrome: "unknown", consecutiveTimeouts: 0, lastSuccessfulToolCallAt: null };
-}
-
-function worstChromeState(
-  left: BackendHealthSnapshot["chrome"],
-  right: BackendHealthSnapshot["chrome"],
-): BackendHealthSnapshot["chrome"] {
-  const rank = { unknown: 0, healthy: 1, degraded: 2, unreachable: 3 } as const;
-  return rank[left] >= rank[right] ? left : right;
-}
-
-function latestIso(left: string | null, right: string | null): string | null {
-  if (!left) return right;
-  if (!right) return left;
-  return Date.parse(left) >= Date.parse(right) ? left : right;
-}
-
-function stableJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(",")}]`;
-  return `{${Object.entries(value as Record<string, unknown>)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`)
-    .join(",")}}`;
-}
-
-function isRequestTimeout(error: unknown): boolean {
-  return error instanceof Error
-    && /MCP error\s+-32001:\s*Request timed out/i.test(error.message);
-}
-
-// A JSON-RPC error reply from the peer, as opposed to the SDK's own connection-closed (-32000) or
-// request-timeout (-32001) errors.
-function isPeerErrorReply(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const match = error.message.match(/MCP error\s+(-?\d+):/i);
-  return Boolean(match) && !["-32000", "-32001"].includes(match![1]);
-}
-
-function isSafeReadOnlyTool(name: string): boolean {
-  return name === "list_pages";
 }

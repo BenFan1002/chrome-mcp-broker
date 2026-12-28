@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BrowserBackendRouter } from "./browser-backend-router.js";
-import type { McpPeer, McpToolCallResult } from "./upstream.js";
+import type { McpPeer, McpToolCallResult } from "./mcp-peer.js";
 
 function textResult(text: string): McpToolCallResult {
   return { content: [{ type: "text", text }] };
