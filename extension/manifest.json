@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Agent Tab Controller",
+  "version": "1.0.0",
+  "description": "Keeps tabs opened by local agents in one background group and closes them when idle.",
+  "permissions": ["alarms", "storage", "tabs", "tabGroups"],
+  "background": { "service_worker": "tab-leases.js" }
+}
