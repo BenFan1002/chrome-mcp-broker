@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
-import { BrowserBackendRouter } from "./browser-backend-router.js";
 import { createBoundedDiagnosticLogger } from "./diagnostic-log.js";
 import { createParentMonitor } from "./parent-monitor.js";
 import { createBrokerServer } from "./server.js";
+import { TabRouter } from "./tabs/tab-router.js";
 import { ChromeUpstream } from "./upstream.js";
 
 const host = process.env.CHROME_MCP_BROKER_HOST?.trim() || "127.0.0.1";
@@ -17,10 +17,9 @@ const diagnosticLog = diagnosticLogFile
     })
   : undefined;
 const upstream = new ChromeUpstream(
-  async () => new BrowserBackendRouter({
-    legacy: () => connectChromeDevtoolsMcp(connectorConfig),
-    controllerExtensionName: process.env.CHROME_MCP_GROUP_EXTENSION_NAME?.trim() || "ChatGPT Controller",
-    agentTabIdleMinutes: parseIdleMinutes(process.env.CHROME_MCP_AGENT_TAB_IDLE_MINUTES),
+  async () => new TabRouter(await connectChromeDevtoolsMcp(connectorConfig), {
+    extensionName: process.env.CHROME_MCP_GROUP_EXTENSION_NAME?.trim() || "Agent Tab Controller",
+    idleMinutes: parseIdleMinutes(process.env.CHROME_MCP_AGENT_TAB_IDLE_MINUTES),
   }),
   {
     ...(diagnosticLog
