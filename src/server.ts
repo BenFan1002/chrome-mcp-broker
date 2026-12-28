@@ -9,10 +9,11 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { ChromeUpstream } from "./upstream.js";
+import { VERSION } from "./version.js";
 
 export interface BrokerServerOptions {
-  host?: string;
-  port?: number;
+  host: string;
+  port: number;
   upstream: ChromeUpstream;
 }
 
@@ -27,16 +28,15 @@ export interface RunningBrokerServer {
 export async function createBrokerServer(
   options: BrokerServerOptions,
 ): Promise<RunningBrokerServer> {
-  const host = options.host ?? "127.0.0.1";
-  const port = options.port ?? 8790;
+  const { host, port, upstream } = options;
   const app = createMcpExpressApp({ host });
 
   app.get("/healthz", (_req: Request, res: Response) => {
-    res.json({ ok: true, ...options.upstream.health });
+    res.json({ ok: true, ...upstream.health });
   });
 
   app.post("/mcp", async (req: Request, res: Response) => {
-    const protocolServer = createProtocolServer(options.upstream);
+    const protocolServer = createProtocolServer(upstream);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });
@@ -92,14 +92,14 @@ export async function createBrokerServer(
       if (closed) return;
       closed = true;
       await closeHttpServer(httpServer);
-      await options.upstream.close();
+      await upstream.close();
     },
   };
 }
 
 function createProtocolServer(upstream: ChromeUpstream): Server {
   const server = new Server(
-    { name: "chrome-mcp-broker", version: "0.1.0" },
+    { name: "chrome-mcp-broker", version: VERSION },
     { capabilities: { tools: {} } },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

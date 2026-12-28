@@ -1,77 +1,41 @@
 #!/usr/bin/env node
-import { connectChromeDevtoolsMcp, resolveChromeConnectorConfig } from "./chrome-connector.js";
+import { connectChromeDevtools } from "./chrome-devtools.js";
+import { loadConfig } from "./config.js";
 import { createBoundedDiagnosticLogger } from "./diagnostic-log.js";
 import { createParentMonitor } from "./parent-monitor.js";
 import { createBrokerServer } from "./server.js";
 import { TabRouter } from "./tabs/tab-router.js";
 import { ChromeUpstream } from "./upstream.js";
 
-const host = process.env.CHROME_MCP_BROKER_HOST?.trim() || "127.0.0.1";
-const port = parsePort(process.env.CHROME_MCP_BROKER_PORT);
-const connectorConfig = resolveChromeConnectorConfig();
-const diagnosticLogFile = process.env.CHROME_MCP_BROKER_LOG_FILE?.trim();
-const diagnosticLog = diagnosticLogFile
-  ? createBoundedDiagnosticLogger(diagnosticLogFile, {
-      maxBytes: 16 * 1024 * 1024,
-      backups: 2,
-    })
-  : undefined;
-const upstream = new ChromeUpstream(
-  async () => new TabRouter(await connectChromeDevtoolsMcp(connectorConfig), {
-    extensionName: process.env.CHROME_MCP_GROUP_EXTENSION_NAME?.trim() || "Agent Tab Controller",
-    idleMinutes: parseIdleMinutes(process.env.CHROME_MCP_AGENT_TAB_IDLE_MINUTES),
-  }),
-  {
-    ...(diagnosticLog
-      ? {
-          diagnosticLog: (entry) => {
-            diagnosticLog(JSON.stringify({ at: new Date().toISOString(), ...entry }));
-          },
-        }
-      : {}),
-  },
-);
-const broker = await createBrokerServer({ host, port, upstream });
+const LOG_LIMITS = { maxBytes: 16 * 1024 * 1024, backups: 2 };
 
+const config = loadConfig();
+const log = config.logFile ? createBoundedDiagnosticLogger(config.logFile, LOG_LIMITS) : undefined;
+
+const upstream = new ChromeUpstream(
+  async () => new TabRouter(await connectChromeDevtools(config.chrome), config.agentTabs),
+  { diagnosticLog: (entry) => log?.(JSON.stringify({ at: new Date().toISOString(), ...entry })) },
+);
+const broker = await createBrokerServer({ host: config.host, port: config.port, upstream });
 console.log(`chrome-mcp-broker listening on ${broker.mcpUrl}`);
 
-const parentMonitor = process.env.CHROME_MCP_EXIT_WITH_PARENT === "1"
+const parentMonitor = config.exitWithParent
   ? createParentMonitor({
       parentPid: process.ppid,
-      onParentGone: () => shutdown("launcher-exited"),
+      onParentGone: () => shutdown("launcher exited"),
     })
   : undefined;
 
 let shuttingDown = false;
-async function shutdown(signal: string): Promise<void> {
+async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  console.log(`chrome-mcp-broker shutting down (${reason})`);
   parentMonitor?.stop();
-  console.log(`chrome-mcp-broker shutting down (${signal})`);
-  await broker.close().catch((error) => {
-    console.error(error instanceof Error ? error.stack ?? error.message : String(error));
-  });
-  diagnosticLog?.close();
+  await broker.close().catch(console.error);
+  log?.close();
   process.exit(0);
 }
 
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
-
-function parsePort(raw: string | undefined): number {
-  if (!raw) return 8790;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-    throw new Error(`Invalid CHROME_MCP_BROKER_PORT '${raw}'.`);
-  }
-  return parsed;
-}
-
-function parseIdleMinutes(raw: string | undefined): number {
-  if (!raw) return 10;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1 || value > 120) {
-    throw new Error("CHROME_MCP_AGENT_TAB_IDLE_MINUTES must be an integer from 1 to 120.");
-  }
-  return value;
-}

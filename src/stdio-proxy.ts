@@ -8,6 +8,7 @@ import {
   CallToolResultSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { VERSION } from "./version.js";
 
 const brokerUrl = new URL(
   process.env.CHROME_MCP_BROKER_URL?.trim() || "http://127.0.0.1:8790/mcp",
@@ -15,12 +16,12 @@ const brokerUrl = new URL(
 
 const brokerClient = new Client({
   name: "chrome-mcp-proxy-stdio-upstream",
-  version: "0.1.0",
+  version: VERSION,
 });
 await brokerClient.connect(new StreamableHTTPClientTransport(brokerUrl));
 
 const proxyServer = new Server(
-  { name: "chrome-mcp-proxy-stdio", version: "0.1.0" },
+  { name: "chrome-mcp-proxy-stdio", version: VERSION },
   { capabilities: { tools: {} } },
 );
 

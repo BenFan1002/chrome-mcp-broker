@@ -9,10 +9,7 @@ $Repo = Split-Path -Parent $PSScriptRoot
 $Main = Join-Path $Repo 'dist\main.js'
 $Launcher = Join-Path $PSScriptRoot 'run-broker-hidden.vbs'
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
-if (-not $node) { $node = 'C:\nvm4w\nodejs\node.exe' }
-if (-not (Test-Path -LiteralPath $node)) {
-  throw "node executable not found: $node"
-}
+if (-not $node) { throw 'Node.js is not on PATH.' }
 if (-not (Test-Path -LiteralPath $Main)) {
   throw "Build output not found: $Main. Run npm run build first."
 }
